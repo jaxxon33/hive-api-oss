@@ -1,14 +1,18 @@
-//! Push notifications to the owner's iPhone and iPad (APNs).
+//! Push notifications to the owner's iPhone and iPad (APNs) and Android
+//! phone (FCM).
 //!
-//! The apps register their APNs device token with `POST /api/push/register`.
+//! The apps register their device token with `POST /api/push/register`.
 //! A background worker watches the triage list: when a thread that needs the
 //! owner gets a new latest message from someone else, every registered device
 //! gets an alert that opens the thread. The app badge is the Needs-you count;
 //! when only the count changes (a settle elsewhere), a badge-only push keeps
 //! it right. State lives in `push.json` beside `triage.json`.
 //!
-//! Off unless `HIVE_APNS_KEY_FILE`, `HIVE_APNS_KEY_ID` and `HIVE_APNS_TEAM_ID`
-//! are set.
+//! APNs is off unless `HIVE_APNS_KEY_FILE`, `HIVE_APNS_KEY_ID` and
+//! `HIVE_APNS_TEAM_ID` are set; FCM is off unless
+//! `HIVE_FCM_SERVICE_ACCOUNT_FILE` is. FCM messages carry no message text
+//! (Google relays them): only the channel name and the ids the app needs,
+//! which then fetches the thread itself over the tailnet.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -37,6 +41,8 @@ const FORGET_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const TOKEN_LIFE_SECS: i64 = 45 * 60;
 /// Longest alert body, in code points.
 const BODY_CHARS: usize = 180;
+/// OAuth scope for the FCM v1 API.
+const FCM_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
 
 /// APNs settings from the environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,21 +57,32 @@ pub struct ApnsSettings {
     pub topic: String,
 }
 
-/// APNs server for a device token.
+/// FCM settings from the environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FcmSettings {
+    /// Firebase service-account JSON (`project_id`, `client_email`,
+    /// `private_key`), from the Firebase project's service accounts.
+    pub service_account_file: PathBuf,
+}
+
+/// Push server for a device token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PushEnvironment {
-    /// Development-signed builds (how the apps are installed today).
+    /// APNs, development-signed builds (how the apps are installed today).
     Sandbox,
-    /// App Store / TestFlight builds.
+    /// APNs, App Store / TestFlight builds.
     Production,
+    /// Android, through Firebase Cloud Messaging.
+    Fcm,
 }
 
 impl PushEnvironment {
-    fn host(self) -> &'static str {
+    fn apns_host(self) -> Option<&'static str> {
         match self {
-            Self::Sandbox => "https://api.sandbox.push.apple.com",
-            Self::Production => "https://api.push.apple.com",
+            Self::Sandbox => Some("https://api.sandbox.push.apple.com"),
+            Self::Production => Some("https://api.push.apple.com"),
+            Self::Fcm => None,
         }
     }
 }
@@ -99,7 +116,7 @@ pub struct Notified {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushFile {
-    /// APNs device token (lowercase hex) → device.
+    /// Device token (APNs: lowercase hex; FCM: as issued) → device.
     #[serde(default)]
     pub devices: BTreeMap<String, PushDevice>,
     /// Root id → latest alerted message.
@@ -126,6 +143,8 @@ pub struct Alert {
 pub struct OpenThread {
     /// Channel id.
     pub channel_id: String,
+    /// Channel name (the only text FCM alerts carry).
+    pub channel_name: String,
     /// Root id.
     pub root_id: String,
     /// The latest message when the alert was sent.
@@ -165,6 +184,7 @@ fn alert_for(thread: &TriageThread) -> Alert {
     let body = clip(&format!("{}: {}", thread.last_label, thread.last_snippet), BODY_CHARS);
     let open = OpenThread {
         channel_id: thread.channel_id.clone(),
+        channel_name: thread.channel_name.clone(),
         root_id: thread.root_id.clone(),
         last_id: thread.last_id.clone(),
         last_at: thread.last_at.clone(),
@@ -230,6 +250,28 @@ pub fn alert_body(alert: &Alert, badge: i64) -> Value {
     body
 }
 
+/// The FCM data for an alert. Data-only, so the app builds the notification
+/// (with Settle / Snooze) itself; no message text, only the channel name.
+pub fn fcm_data(alert: &Alert, badge: i64) -> BTreeMap<String, String> {
+    let mut data = BTreeMap::from([("title".to_string(), "Hive".to_string()), ("badge".into(), badge.to_string())]);
+    match &alert.open {
+        Some(open) => {
+            data.insert("kind".into(), "thread".into());
+            data.insert("body".into(), format!("New reply in #{}", open.channel_name));
+            data.insert("channelId".into(), open.channel_id.clone());
+            data.insert("rootId".into(), open.root_id.clone());
+            data.insert("lastId".into(), open.last_id.clone());
+            data.insert("lastAt".into(), open.last_at.clone());
+        }
+        None => {
+            // Summaries are already text-free ("5 threads have new replies").
+            data.insert("kind".into(), "summary".into());
+            data.insert("body".into(), alert.body.clone());
+        }
+    }
+    data
+}
+
 /// `push.json` beside `triage.json`.
 pub fn push_path(state: &AppState) -> PathBuf {
     state.config.state_dir().join("push.json")
@@ -265,6 +307,12 @@ pub async fn update_file<T>(path: &std::path::Path, change: impl FnOnce(&mut Pus
 /// Is `token` a plausible APNs device token (hex, 32–200 bytes)?
 pub fn valid_device_token(token: &str) -> bool {
     (64..=400).contains(&token.len()) && token.len().is_multiple_of(2) && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Is `token` a plausible FCM registration token? They are opaque, case
+/// sensitive and about 150–200 characters today.
+pub fn valid_fcm_token(token: &str) -> bool {
+    (32..=4096).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
 }
 
 /// Sends to APNs with a cached ES256 provider token.
@@ -324,9 +372,12 @@ impl Apns {
         body: &Value,
         collapse_id: Option<&str>,
     ) -> Result<(), SendError> {
+        let Some(host) = environment.apns_host() else {
+            return Err(SendError::Other("not an APNs device".into()));
+        };
         let mut request = self
             .client
-            .post(format!("{}/3/device/{device_token}", environment.host()))
+            .post(format!("{host}/3/device/{device_token}"))
             .header("authorization", format!("bearer {}", self.provider_token()))
             .header("apns-topic", &self.settings.topic)
             .header("apns-push-type", "alert")
@@ -354,44 +405,247 @@ impl Apns {
     }
 }
 
+/// The parts of a Firebase service-account file we use.
+#[derive(Deserialize)]
+struct ServiceAccount {
+    project_id: String,
+    client_email: String,
+    private_key: String,
+    #[serde(default = "google_token_uri")]
+    token_uri: String,
+}
+
+fn google_token_uri() -> String {
+    "https://oauth2.googleapis.com/token".into()
+}
+
+/// Sends FCM v1 data messages with a cached OAuth access token, minted from
+/// the service account's RS256-signed assertion.
+pub struct Fcm {
+    project_id: String,
+    client_email: String,
+    token_uri: String,
+    key: ring::signature::RsaKeyPair,
+    client: reqwest::Client,
+    token: tokio::sync::Mutex<Option<(i64, String)>>,
+}
+
+impl Fcm {
+    /// Load the service account. Errors when the file is missing or its key
+    /// is not a PKCS#8 RSA key.
+    pub fn new(settings: FcmSettings) -> Res<Self> {
+        let path = &settings.service_account_file;
+        let raw = std::fs::read(path).map_err(|e| Error::new(format!("cannot read {}: {e}", path.display())))?;
+        let account: ServiceAccount =
+            serde_json::from_slice(&raw).map_err(|e| Error::new(format!("invalid FCM service account: {e}")))?;
+        let key = rsa_key_from_pem(&account.private_key)?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|e| Error::new(e.to_string()))?;
+        Ok(Self {
+            project_id: account.project_id,
+            client_email: account.client_email,
+            token_uri: account.token_uri,
+            key,
+            client,
+            token: tokio::sync::Mutex::new(None),
+        })
+    }
+
+    /// The signed JWT that is exchanged for an access token.
+    fn assertion(&self, now: i64) -> Res<String> {
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let header = b64.encode(json!({ "alg": "RS256", "typ": "JWT" }).to_string());
+        let claims = b64.encode(
+            json!({
+                "iss": self.client_email,
+                "scope": FCM_SCOPE,
+                "aud": self.token_uri,
+                "iat": now,
+                "exp": now + 3600,
+            })
+            .to_string(),
+        );
+        let input = format!("{header}.{claims}");
+        let mut signature = vec![0; self.key.public().modulus_len()];
+        self.key
+            .sign(
+                &ring::signature::RSA_PKCS1_SHA256,
+                &ring::rand::SystemRandom::new(),
+                input.as_bytes(),
+                &mut signature,
+            )
+            .map_err(|_| Error::new("could not sign the FCM assertion"))?;
+        Ok(format!("{input}.{}", b64.encode(signature)))
+    }
+
+    async fn access_token(&self) -> Result<String, SendError> {
+        let now = now_ms() / 1000;
+        let mut cached = self.token.lock().await;
+        if let Some((until, token)) = cached.as_ref() {
+            if now < *until {
+                return Ok(token.clone());
+            }
+        }
+        let assertion = self.assertion(now).map_err(|e| SendError::Other(e.to_string()))?;
+        // The assertion is URL-safe base64 and dots, so it needs no escaping.
+        let form = format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={assertion}");
+        let response = self
+            .client
+            .post(&self.token_uri)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await
+            .map_err(|e| SendError::Other(format!("FCM token: {e}")))?;
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap_or_default();
+        let Some(token) = body.get("access_token").and_then(Value::as_str) else {
+            let reason = body.get("error").and_then(Value::as_str).unwrap_or_default();
+            return Err(SendError::Other(format!("FCM token: {status} {reason}")));
+        };
+        let life = body.get("expires_in").and_then(Value::as_i64).unwrap_or(3600);
+        *cached = Some((now + (life - 300).max(60), token.to_string()));
+        Ok(token.to_string())
+    }
+
+    /// Send one high-priority data message.
+    pub async fn send(&self, device_token: &str, data: &BTreeMap<String, String>) -> Result<(), SendError> {
+        let body = json!({
+            "message": {
+                "token": device_token,
+                "data": data,
+                "android": { "priority": "high", "ttl": "86400s" },
+            }
+        });
+        let response = self
+            .client
+            .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", self.project_id))
+            .bearer_auth(self.access_token().await?)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| SendError::Other(e.to_string()))?;
+        let status = response.status().as_u16();
+        if status == 200 {
+            return Ok(());
+        }
+        if status == 401 {
+            *self.token.lock().await = None;
+        }
+        let error = response.json::<Value>().await.ok().and_then(|v| v.get("error").cloned()).unwrap_or_default();
+        Err(fcm_error(status, &error))
+    }
+}
+
+/// Classify an FCM v1 error: dead tokens are forgotten, the rest retried.
+fn fcm_error(status: u16, error: &Value) -> SendError {
+    let code = error["details"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|d| d.get("errorCode").and_then(Value::as_str))
+        .unwrap_or_default();
+    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
+    let reason = format!("{status} {code} {message}");
+    let bad_token = code == "INVALID_ARGUMENT" && message.contains("registration token");
+    if status == 404 || code == "UNREGISTERED" || code == "SENDER_ID_MISMATCH" || bad_token {
+        SendError::Gone(reason)
+    } else {
+        SendError::Other(reason)
+    }
+}
+
+/// Parse a PKCS#8 PEM RSA private key (the service account's `private_key`).
+fn rsa_key_from_pem(pem: &str) -> Res<ring::signature::RsaKeyPair> {
+    let body: String =
+        pem.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("-----")).collect::<Vec<_>>().concat();
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .map_err(|_| Error::new("invalid FCM service account key: not base64"))?;
+    ring::signature::RsaKeyPair::from_pkcs8(&der)
+        .map_err(|e| Error::new(format!("invalid FCM service account key: {e}")))
+}
+
 /// The running service, shared through [`AppState`].
 #[derive(Default)]
 pub struct PushService {
     apns: std::sync::OnceLock<std::sync::Arc<Apns>>,
+    fcm: std::sync::OnceLock<std::sync::Arc<Fcm>>,
 }
 
 impl PushService {
-    /// The sender, once configured.
+    /// The APNs sender, once configured.
     pub fn apns(&self) -> Option<std::sync::Arc<Apns>> {
         self.apns.get().cloned()
     }
 
-    /// Start the worker. Does nothing when APNs is not configured.
+    /// The FCM sender, once configured.
+    pub fn fcm(&self) -> Option<std::sync::Arc<Fcm>> {
+        self.fcm.get().cloned()
+    }
+
+    /// Can devices on `environment` be reached?
+    pub fn enabled(&self, environment: PushEnvironment) -> bool {
+        match environment {
+            PushEnvironment::Fcm => self.fcm.get().is_some(),
+            PushEnvironment::Sandbox | PushEnvironment::Production => self.apns.get().is_some(),
+        }
+    }
+
+    /// Start the worker. Does nothing when neither APNs nor FCM is configured.
     pub fn spawn(state: AppState) {
-        let Some(settings) = state.config.apns.clone() else {
-            tracing::info!("push notifications off: APNs is not configured");
-            return;
-        };
-        let apns = match Apns::new(settings) {
-            Ok(apns) => std::sync::Arc::new(apns),
-            Err(error) => {
-                tracing::warn!(%error, "push notifications off");
-                return;
+        if let Some(settings) = state.config.apns.clone() {
+            match Apns::new(settings) {
+                Ok(apns) => drop(state.push.apns.set(std::sync::Arc::new(apns))),
+                Err(error) => tracing::warn!(%error, "APNs push off"),
             }
-        };
-        let _ = state.push.apns.set(apns.clone());
-        tokio::spawn(async move { run(state, apns).await });
+        }
+        if let Some(settings) = state.config.fcm.clone() {
+            match Fcm::new(settings) {
+                Ok(fcm) => drop(state.push.fcm.set(std::sync::Arc::new(fcm))),
+                Err(error) => tracing::warn!(%error, "FCM push off"),
+            }
+        }
+        if state.push.apns.get().is_none() && state.push.fcm.get().is_none() {
+            tracing::info!("push notifications off: neither APNs nor FCM is configured");
+            return;
+        }
+        tokio::spawn(async move { run(state).await });
     }
 }
 
-/// Send `body` to every registered device; forget dead tokens.
-pub async fn send_all(state: &AppState, apns: &Apns, body: &Value, collapse_id: Option<&str>) -> usize {
+/// One push to every device: the APNs body, and the FCM data (`None` for
+/// pushes Android has no use for, such as badge-only updates).
+pub struct Outgoing<'a> {
+    /// APNs JSON body.
+    pub apns: &'a Value,
+    /// FCM data message.
+    pub fcm: Option<&'a BTreeMap<String, String>>,
+    /// `apns-collapse-id`.
+    pub collapse_id: Option<&'a str>,
+}
+
+/// Send to every registered device; forget dead tokens.
+pub async fn send_all(state: &AppState, out: Outgoing<'_>) -> usize {
     let path = push_path(state);
     let devices = read_file(&path).await.devices;
+    let (apns, fcm) = (state.push.apns(), state.push.fcm());
     let mut sent = 0;
     let mut gone = Vec::new();
     for (token, device) in &devices {
-        match apns.send(token, device.environment, body, collapse_id).await {
+        let result = match device.environment {
+            PushEnvironment::Fcm => match (&fcm, out.fcm) {
+                (Some(fcm), Some(data)) => fcm.send(token, data).await,
+                _ => continue,
+            },
+            environment => match &apns {
+                Some(apns) => apns.send(token, environment, out.apns, out.collapse_id).await,
+                None => continue,
+            },
+        };
+        match result {
             Ok(()) => sent += 1,
             Err(SendError::Gone(reason)) => {
                 tracing::info!(device = %device.device_name, %reason, "push token gone; forgetting it");
@@ -408,7 +662,7 @@ pub async fn send_all(state: &AppState, apns: &Apns, body: &Value, collapse_id: 
     sent
 }
 
-async fn run(state: AppState, apns: std::sync::Arc<Apns>) {
+async fn run(state: AppState) {
     let path = push_path(&state);
     let mut owners = vec![state.config.owner_pubkey.clone()];
     owners.extend(state.config.owner_aliases.iter().cloned());
@@ -441,11 +695,13 @@ async fn run(state: AppState, apns: std::sync::Arc<Apns>) {
         };
         for alert in &planned.alerts {
             let collapse = alert.open.as_ref().map(|open| open.root_id.as_str());
-            let sent = send_all(&state, &apns, &alert_body(alert, planned.badge), collapse).await;
+            let (apns, fcm) = (alert_body(alert, planned.badge), fcm_data(alert, planned.badge));
+            let sent = send_all(&state, Outgoing { apns: &apns, fcm: Some(&fcm), collapse_id: collapse }).await;
             tracing::info!(title = %alert.title, sent, "push alert");
         }
         if let Some(badge) = planned.badge_only {
-            send_all(&state, &apns, &json!({ "aps": { "badge": badge } }), Some("hive-badge")).await;
+            let apns = json!({ "aps": { "badge": badge } });
+            send_all(&state, Outgoing { apns: &apns, fcm: None, collapse_id: Some("hive-badge") }).await;
         }
     }
 }
@@ -587,8 +843,13 @@ mod tests {
 
     #[test]
     fn alert_body_has_route_and_badge() {
-        let open =
-            OpenThread { channel_id: "c".into(), root_id: "r".into(), last_id: "e".into(), last_at: "t0".into() };
+        let open = OpenThread {
+            channel_id: "c".into(),
+            channel_name: "misc".into(),
+            root_id: "r".into(),
+            last_id: "e".into(),
+            last_at: "t0".into(),
+        };
         let alert = Alert { title: "t".into(), body: "b".into(), open: Some(open) };
         let body = alert_body(&alert, 4);
         assert_eq!(body["aps"]["badge"], 4);
@@ -598,6 +859,76 @@ mod tests {
         assert_eq!(body["channelId"], "c");
         assert_eq!(body["rootId"], "r");
         assert!(alert_body(&Alert { open: None, ..alert }, 0).get("rootId").is_none());
+    }
+
+    #[test]
+    fn fcm_data_has_route_and_no_message_text() {
+        let mut file = PushFile { badge: Some(0), ..PushFile::default() };
+        let planned = plan(&mut file, &payload(vec![thread("r1", "e1", TriageStatus::NeedsYou, "sol")]), &[], NOW);
+        let data = fcm_data(&planned.alerts[0], planned.badge);
+        assert_eq!(data["kind"], "thread");
+        assert_eq!(data["title"], "Hive");
+        assert_eq!(data["body"], "New reply in #buzz-ui");
+        assert_eq!((data["channelId"].as_str(), data["rootId"].as_str(), data["lastId"].as_str()), ("c1", "r1", "e1"));
+        assert_eq!(data["badge"], "1");
+        let all = data.values().cloned().collect::<Vec<_>>().join(" ");
+        assert!(!all.contains("the reply") && !all.contains("Phone alerts") && !all.contains("root text"), "{all}");
+        let summary = Alert { title: "Hive".into(), body: "5 threads have new replies for you".into(), open: None };
+        let data = fcm_data(&summary, 5);
+        assert_eq!((data["kind"].as_str(), data["body"].as_str()), ("summary", "5 threads have new replies for you"));
+        assert!(!data.contains_key("rootId"));
+    }
+
+    #[test]
+    fn fcm_tokens_are_checked() {
+        assert!(valid_fcm_token("dQw4w9WgXcQ:APA91bH-abc_DEF123-xyz_7890-abcdefghijklmnop"));
+        assert!(!valid_fcm_token("short"));
+        assert!(!valid_fcm_token(&format!("{}/x", "a".repeat(40))));
+        assert!(!valid_fcm_token(&format!("{} x", "a".repeat(40))));
+    }
+
+    #[test]
+    fn fcm_errors_forget_only_dead_tokens() {
+        let unregistered = json!({ "details": [{ "errorCode": "UNREGISTERED" }] });
+        assert!(matches!(fcm_error(404, &unregistered), SendError::Gone(_)));
+        let bad = json!({ "message": "The registration token is not a valid FCM registration token",
+            "details": [{ "errorCode": "INVALID_ARGUMENT" }] });
+        assert!(matches!(fcm_error(400, &bad), SendError::Gone(_)));
+        let payload =
+            json!({ "message": "Invalid value at 'message.data'", "details": [{ "errorCode": "INVALID_ARGUMENT" }] });
+        assert!(matches!(fcm_error(400, &payload), SendError::Other(_)));
+        assert!(matches!(fcm_error(503, &json!({})), SendError::Other(_)));
+    }
+
+    #[test]
+    fn fcm_assertion_is_signed_rs256() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = dir.path().join("sa.json");
+        let account = json!({
+            "project_id": "hive-test",
+            "client_email": "push@hive-test.iam.gserviceaccount.com",
+            "private_key": include_str!("../tests/fixtures/fcm_test_key.pem"),
+        });
+        std::fs::write(&file, account.to_string()).expect("write");
+        let fcm = Fcm::new(FcmSettings { service_account_file: file }).expect("fcm");
+        assert_eq!(fcm.token_uri, "https://oauth2.googleapis.com/token");
+        let jwt = fcm.assertion(1_000).expect("assertion");
+        let parts: Vec<&str> = jwt.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let header: Value = serde_json::from_slice(&b64.decode(parts[0]).expect("b64")).expect("json");
+        assert_eq!(header["alg"], "RS256");
+        let claims: Value = serde_json::from_slice(&b64.decode(parts[1]).expect("b64")).expect("json");
+        assert_eq!(claims["iss"], "push@hive-test.iam.gserviceaccount.com");
+        assert_eq!(claims["scope"], FCM_SCOPE);
+        assert_eq!((claims["iat"].as_i64(), claims["exp"].as_i64()), (Some(1_000), Some(4_600)));
+        let public = ring::signature::UnparsedPublicKey::new(
+            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
+            fcm.key.public().as_ref().to_vec(),
+        );
+        public
+            .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &b64.decode(parts[2]).expect("b64"))
+            .expect("verifies");
     }
 
     #[test]
