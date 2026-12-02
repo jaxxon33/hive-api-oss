@@ -1,0 +1,112 @@
+//! The HTTP routes. Paths, methods, query parameters, status codes and JSON
+//! shapes follow buzz-ui's `app/api/**/route.ts`.
+
+pub mod auth_routes;
+mod desktop_routes;
+pub mod guard;
+pub mod hosted_routes;
+mod jobs_routes;
+mod media_routes;
+mod misc;
+mod push_routes;
+mod tools_routes;
+mod triage_routes;
+
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use serde::Serialize;
+
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// Build the router.
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/triage", get(triage_routes::get_triage).post(triage_routes::post_triage))
+        .route("/api/triage/thread", get(triage_routes::get_thread))
+        .route("/api/search", get(triage_routes::get_search))
+        .route("/api/triage/proposals", post(triage_routes::post_proposals))
+        .route("/api/triage/media", get(media_routes::get_media))
+        .route("/api/auth/device", get(auth_routes::get_device).post(auth_routes::post_device))
+        .route("/api/auth/devices", get(auth_routes::get_devices).post(auth_routes::post_devices))
+        .route(
+            "/api/auth/session",
+            get(auth_routes::get_session)
+                .post(auth_routes::post_session)
+                .put(auth_routes::put_session)
+                .delete(auth_routes::delete_session),
+        )
+        .route("/api/desktop", get(desktop_routes::get_desktop))
+        .route("/api/desktop/frame", get(desktop_routes::get_frame))
+        .route("/api/desktop/stop", post(desktop_routes::post_stop))
+        .route("/api/desktop/resume", post(desktop_routes::post_resume))
+        .route("/api/jobs", get(jobs_routes::get_jobs))
+        .route("/api/jobs/{id}/enabled", post(jobs_routes::post_enabled))
+        .route("/api/routines", get(jobs_routes::get_routines))
+        .route("/api/usage", get(misc::get_usage))
+        .route("/api/gx10/system", get(misc::get_gx10))
+        .route("/api/version", get(misc::get_version))
+        .route("/api/setup/status", get(misc::get_setup_status))
+        .route("/api/chat/config", get(misc::get_chat_config))
+        .route("/api/agents", get(misc::get_agents))
+        .route("/api/agents/{name}/restart", post(tools_routes::post_restart))
+        .route("/api/channels/{id}/canvas", get(tools_routes::get_canvas))
+        .route("/api/reactions", get(tools_routes::get_reactions))
+        .route("/api/people", get(tools_routes::get_people))
+        .route("/api/dms", get(tools_routes::get_dms))
+        .route("/api/changes", get(misc::get_changes))
+        .route("/api/push/register", post(push_routes::post_register))
+        .route("/api/push/unregister", post(push_routes::post_unregister))
+        .route("/api/push/test", post(push_routes::post_test))
+        .route("/api/hosted/{*rest}", axum::routing::any(hosted_routes::proxy))
+        .route("/api/working-agents", get(misc::get_working_agents))
+        .route("/api/channels/{id}/members", get(misc::get_members))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), require_auth))
+        .with_state(state)
+}
+
+/// Paths open without a credential under `HIVE_REQUIRE_AUTH`: the version
+/// and setup-status handshakes and the sign-in / pairing flows (each has its
+/// own checks).
+fn open_path(path: &str) -> bool {
+    path == "/api/version" || path == "/api/setup/status" || path.starts_with("/api/auth/")
+}
+
+/// `HIVE_REQUIRE_AUTH`: every other route needs the owner or a paired device,
+/// reads included. Off by default (a deployment with an existing owner relies on the
+/// long-standing tailnet-only behaviour).
+async fn require_auth(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !state.config.require_auth || open_path(request.uri().path()) {
+        return next.run(request).await;
+    }
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 1024 * 1024).await else {
+        return fail(413, "request body too large");
+    };
+    let req = guard::Req { headers: &parts.headers, method: &parts.method, uri: &parts.uri, body: &bytes };
+    if let crate::auth::gate::WriteAuth::Err { status, error } = guard::authorize_any_reader(&state, &req).await {
+        return fail(status, error);
+    }
+    next.run(axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes))).await
+}
+
+/// `Cache-Control: no-store`, as buzz-ui sets on most JSON.
+pub(crate) fn no_store() -> [(header::HeaderName, HeaderValue); 1] {
+    [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))]
+}
+
+/// A JSON body with a status and `no-store`.
+pub(crate) fn json_no_store<T: Serialize>(status: StatusCode, body: &T) -> Response {
+    (status, no_store(), axum::Json(body)).into_response()
+}
+
+/// `jsonError(error, status)`.
+pub(crate) fn fail(status: u16, message: impl std::fmt::Display) -> Response {
+    ApiError::new(status, message).into_response()
+}

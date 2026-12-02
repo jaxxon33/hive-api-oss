@@ -1,0 +1,35 @@
+# Example systemd *user* unit. It must run as the same user as the agents'
+# buzz-acp@<name> units, because /api/agents asks `systemctl --user` for their
+# state, and as the user whose ~/.claude, ~/.codex and ~/.config/cursor hold the
+# provider credentials /api/usage reads.
+#
+#   install -D -m 0755 target/release/hive-api /opt/hive-api/hive-api
+#   install -D -m 0600 .env.example ~/.config/hive-api/hive-api.env   # then edit
+#   install -D -m 0644 deploy/hive-api.service ~/.config/systemd/user/hive-api.service
+#   systemctl --user daemon-reload && systemctl --user enable --now hive-api
+#   loginctl enable-linger "$USER"        # keep it running without a login session
+#
+# Paths below are placeholders.
+
+[Unit]
+Description=Hive API (native-app backend beside the Buzz relay)
+Documentation=https://example.invalid/hive-api
+# The relay's Postgres must be reachable; add your own unit here if it is a
+# service on this host, e.g. After=postgresql.service.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/hive-api/hive-api.env
+ExecStart=/opt/hive-api/hive-api
+# GET /api/version falls back to this file when the build was not stamped with
+# HIVE_API_COMMIT: write the deployed commit next to the binary.
+#   git rev-parse HEAD > /opt/hive-api/.deployed_commit
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,5 @@
+[
+  {"id":"agent-updates","name":"Agent updates","host":"api-host","local":true,"schedule":"Daily 04:00 UTC","kind":"systemd","unit":"agent-update.timer"},
+  {"id":"disk-monitor","name":"Disk monitoring","host":"mac-host","schedule":"Every 5 minutes","kind":"launchd","unit":"com.example.disk-monitor","path":"/Users/service/.local/state/hive-jobs/com.example.disk-monitor"},
+  {"id":"camera-stills","name":"Scheduled camera stills","host":"camera-host","schedule":"Daily","kind":"cctv","unit":"stills","path":"/var/lib/camera/hive-jobs"}
+]

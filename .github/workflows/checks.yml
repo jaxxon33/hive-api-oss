@@ -1,0 +1,40 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+        env:
+          POSTGRES_PASSWORD: hive-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install 1.98.0 --profile minimal --component clippy,rustfmt
+      - run: cargo +1.98.0 fmt --all -- --check
+      - run: cargo +1.98.0 clippy --locked --all-targets -- -D warnings
+      - run: cargo +1.98.0 test --locked
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: block/buzz
+          ref: 12f3d510011b1c57c1f51f9aaa25a307fa0bb883
+          path: upstream-relay
+          persist-credentials: false
+      - name: Check the pinned relay schema
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: hive-ci
+          RUSTUP_TOOLCHAIN: 1.98.0
+        run: scripts/test-schema.sh upstream-relay/migrations

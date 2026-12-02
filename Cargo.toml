@@ -1,0 +1,50 @@
+[package]
+name = "hive-api"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88.0"
+license = "Apache-2.0"
+description = "HTTP API for the native Hive apps, running beside an unmodified Buzz relay"
+publish = false
+
+[lib]
+name = "hive_api"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hive-api"
+path = "src/main.rs"
+
+# Dependency versions match the relay's workspace (reference commit 6e5c462)
+# where they overlap; chrono-tz, flate2 and tempfile are extra.
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+flate2 = "1"
+futures-util = "0.3"
+hex = "0.4"
+nostr = "0.44"
+rand = "0.10"
+regex = "1"
+reqwest = { version = "0.13", features = ["json", "rustls", "http2"], default-features = false }
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+rusty-s3 = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "json"] }
+subtle = "2.6"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal", "process", "fs"] }
+tower = { version = "0.5", features = ["timeout", "util", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
