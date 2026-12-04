@@ -101,7 +101,7 @@ async fn version_reports_the_crate_version_and_a_commit_string() {
 }
 
 #[tokio::test]
-async fn chat_config_has_the_four_fields_and_no_key_material() {
+async fn chat_config_reports_an_unconfigured_usage_feed_without_key_material() {
     let h = h();
     let reply = get(&h.app, "/api/chat/config", &[]).await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -114,10 +114,21 @@ async fn chat_config_has_the_four_fields_and_no_key_material() {
             "mediaHost": "relay.example.test",
             "ownerAliases": [],
             "coreAgents": [],
+            "usageConfigured": false,
         }),
     );
     let text = String::from_utf8_lossy(&reply.bytes).to_lowercase();
     assert!(!text.contains("secret") && !text.contains("nsec") && !text.contains("private"));
+}
+
+#[tokio::test]
+async fn chat_config_advertises_a_configured_usage_feed_without_disclosing_it() {
+    let h = harness_with_usage_source();
+    let reply = get(&h.app, "/api/chat/config", &[]).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.json()["usageConfigured"], json!(true));
+    let text = String::from_utf8_lossy(&reply.bytes);
+    assert!(!text.contains("feed.example.test") && !text.contains("fixture-feed-token"));
 }
 
 #[tokio::test]

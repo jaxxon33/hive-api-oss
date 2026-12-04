@@ -182,6 +182,19 @@ pub fn harness_requiring_auth() -> Harness {
     harness_config(|_| FakeRelay::default(), None, None, |config| config.require_auth = true)
 }
 
+#[allow(dead_code)]
+pub fn harness_with_usage_source() -> Harness {
+    harness_config(
+        |_| FakeRelay::default(),
+        None,
+        None,
+        |config| {
+            config.usage_source_url = Some("https://feed.example.test/usage".into());
+            config.usage_source_token = Some("fixture-feed-token".into());
+        },
+    )
+}
+
 fn harness_full(
     make_relay: impl FnOnce(&str) -> FakeRelay,
     desktop: Option<hive_api::desktop::DesktopService>,
