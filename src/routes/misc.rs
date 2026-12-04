@@ -69,6 +69,7 @@ pub async fn get_chat_config(State(state): State<AppState>) -> Response {
             "mediaHost": cfg.relay_host,
             "ownerAliases": aliases,
             "coreAgents": cfg.core_agents,
+            "usageConfigured": cfg.usage_source_url.is_some(),
         })),
     )
         .into_response()
