@@ -21,6 +21,7 @@ struct Cached {
     payload: UsagePayload,
 }
 
+/// Fetches and caches readings from the configured quota feed.
 #[derive(Clone)]
 pub struct UsageService {
     client: reqwest::Client,
@@ -36,6 +37,7 @@ impl Default for UsageService {
 }
 
 impl UsageService {
+    /// Start with an empty cache and no feed request in flight.
     pub fn new() -> Self {
         Self {
             client: reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build().unwrap_or_default(),
