@@ -41,12 +41,9 @@ pub struct Config {
     pub state_base: PathBuf,
     /// Directory holding `buzz-acp-<name>.env` agent files.
     pub agents_dir: PathBuf,
-    /// Home directory, used for provider credential files.
+    /// Home directory, used to discover agent model configuration.
     pub home: PathBuf,
-    /// Optional explicit path to the Antigravity OAuth token file.
-    pub antigravity_auth_path: Option<PathBuf>,
-    /// Quota Monitor helper `/api/usage` URL. When set, `/api/usage` reads
-    /// it instead of polling the providers from this host.
+    /// Optional quota feed URL.
     pub usage_source_url: Option<String>,
     /// Bearer token for [`Config::usage_source_url`].
     pub usage_source_token: Option<String>,
@@ -230,7 +227,6 @@ impl Config {
             state_base,
             agents_dir,
             home: home.unwrap_or_default(),
-            antigravity_auth_path: nonempty(lookup, "HIVE_ANTIGRAVITY_AUTH_PATH").map(PathBuf::from),
             usage_source_url: nonempty(lookup, "HIVE_USAGE_SOURCE_URL"),
             usage_source_token: nonempty(lookup, "HIVE_USAGE_SOURCE_TOKEN"),
             openai_compat_base_url: first(lookup, &["HIVE_OPENAI_COMPAT_BASE_URL", "OPENAI_COMPAT_BASE_URL"])
@@ -286,7 +282,6 @@ impl Config {
             state_base,
             agents_dir: PathBuf::from("/nonexistent/agents"),
             home: PathBuf::from("/nonexistent/home"),
-            antigravity_auth_path: None,
             usage_source_url: None,
             usage_source_token: None,
             openai_compat_base_url: "http://llm.example.test/v1".into(),

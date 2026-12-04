@@ -14,7 +14,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Relay database reader.
     pub relay: Arc<dyn RelayData>,
-    /// Provider quota poller (holds the cache).
+    /// Quota feed cache.
     pub usage: Arc<UsageService>,
     /// Relay media bucket reader, when configured.
     pub media: Option<Arc<dyn MediaStore>>,

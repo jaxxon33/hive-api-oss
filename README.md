@@ -1,7 +1,8 @@
 # hive-api
 
-HTTP backend for the native Hive apps. The clients read Hive data and pair
-devices here. They sign and publish messages directly to the stock
+HTTP backend for the [Apple](https://github.com/jaxxon33/hive-apple-source) and
+[Linux](https://github.com/jaxxon33/hive-linux-oss) Hive apps. The clients read
+Hive data and pair devices here. They sign and publish messages directly to the stock
 [Block Buzz relay](https://github.com/block/buzz).
 Use [hive-server](https://github.com/jaxxon33/hive-server-oss) for the supported
 self-hosted stack or configure this API with [the example environment](.env.example)
@@ -27,7 +28,7 @@ signed kind 9/9007/9000/9001/7/5/41010 events straight to the relay's `POST /eve
 | `GET`, `POST /api/auth/device` | TV pairing: `start`, `poll`, and token status. |
 | `GET`, `POST /api/auth/devices` | Owner lists devices (`?pair=<code>` describes a pending pairing), approves and revokes. |
 | `GET`, `POST`, `PUT`, `DELETE /api/auth/session` | Status, owner NIP-98 sign-in (sets the HttpOnly cookie), "require sign-in" switch, sign-out. |
-| `GET /api/usage` | Provider quota (`?fresh=1` skips the 5-minute cache). |
+| `GET /api/usage` | Optional quota feed (`?fresh=1` skips the 5-minute cache). |
 | `GET /api/gx10/system` | Host CPU/GPU probe. |
 | `GET /api/version` | `{version, commit}`. |
 | `GET /api/chat/config` | `{ownerPubkey, nip98EventsUrl, relayUrl, mediaHost, ownerAliases, coreAgents}` from configuration. `coreAgents` (`HIVE_CORE_AGENTS`, comma-separated pubkeys) is the "Core team" New Project offers as one pick. |
@@ -146,15 +147,37 @@ never queue a Stop.
   unknown, never success.
 - Transport failure is `502`, never a made-up state.
 
-## Quota collection
+## Optional quota feed
 
-Regular quota meters use the existing five-minute cache (45 seconds when a
-provider errors). Cursor’s optional paginated Grok spending ledger refreshes
-separately, with one job at a time and a 240-second deadline. It cannot delay
-the weekly meter or the other providers. Only complete totals from the current
-billing cycle are returned; until the first complete collection, only the
-weekly meter is available. A failed refresh preserves the previous complete
-ledger. Provider notes show when the ledger last completed. Completed ledger readings appear on the next quota refresh.
+Set `HIVE_USAGE_SOURCE_URL` to the URL of a JSON feed you operate. If the feed
+requires a bearer token, set `HIVE_USAGE_SOURCE_TOKEN` on the server.
+`/api/chat/config` exposes the `usageConfigured` flag so clients can skip quota
+polling when there is no feed. The URL and token stay on the server.
+
+```json
+{
+  "providers": [
+    {
+      "id": "example",
+      "label": "Example provider",
+      "status": "ok",
+      "scope": "My account",
+      "metrics": [
+        { "label": "Monthly requests", "unit": "percent", "value": 42 }
+      ]
+    }
+  ]
+}
+```
+
+Use a stable ID for each provider. Supported statuses are `ok`, `error` and
+`not-configured`. Metric units are `percent` (0 to 100), `count`, `credits`
+and `usd`. Metrics may include `startsAt` and `resetsAt` as ISO 8601 timestamps
+and `windowSeconds` as a number. A provider may include a short `note`.
+
+Hive serves the readings to its paired clients, with a five-minute cache.
+A failed refresh can show the last successful reading with an explanatory note.
+An unconfigured server returns an empty provider list to older clients.
 
 ## State
 
@@ -273,13 +296,7 @@ there. Profile and member labels come from SQL either way. The reference tree
 only contains the relay's migrations and `Cargo.toml`, so this was judged from
 design, not from the relay's route table; see the PR's open questions.
 
-## Usage and agents
-
-`/api/usage` reads `~/.claude/.credentials.json`, `~/.codex/auth.json`,
-`~/.config/cursor/auth.json` and the first OpenRouter key in the agent env files,
-and calls the same provider endpoints as buzz-ui, with its caching (5 minutes,
-45 seconds when a provider errored, last good reading on failure). Run hive-api
-as the user that owns those files.
+## Local agents
 
 `/api/agents` reads `buzz-acp-<name>.env` files (never writes them) and asks
 `systemctl --user show buzz-acp@<name> -p ActiveState -p SubState -p MainPID`,

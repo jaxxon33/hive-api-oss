@@ -1,6 +1,4 @@
-//! Reading `/api/usage` from a Quota Monitor helper instead of polling the
-//! providers here. One poller per account avoids doubled provider calls, and
-//! each Hive owner points at their own helper with their own subscriptions.
+//! Read quota data from the feed configured by the administrator.
 
 use serde_json::Value;
 
