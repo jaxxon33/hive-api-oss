@@ -4,9 +4,6 @@
 
 use serde::{Serialize, Serializer};
 
-/// Label of Grok Bot's weekly included-usage meter.
-pub const GROK_BOT_WEEKLY_LABEL: &str = "Weekly";
-
 /// Serialize an `f64` the way `JSON.stringify` prints a JS number.
 pub fn js_number<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
@@ -30,7 +27,7 @@ pub enum UsageProviderStatus {
     /// Reading succeeded.
     #[serde(rename = "ok")]
     Ok,
-    /// No credentials on this host.
+    /// The feed reports no configuration for this provider.
     #[serde(rename = "not-configured")]
     NotConfigured,
     /// The reading failed.

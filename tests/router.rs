@@ -999,28 +999,14 @@ async fn session_sign_in_cookie_put_and_delete() {
 }
 
 #[tokio::test]
-async fn usage_with_no_provider_credentials_reports_not_configured() {
+async fn usage_without_a_feed_preserves_the_response_shape() {
     let h = h();
     let reply = get(&h.app, "/api/usage?fresh=1", &[]).await;
     assert_eq!(reply.status, StatusCode::OK);
     let body = reply.json();
     assert_eq!(body["cacheSeconds"], json!(300));
     assert!(body["refreshedAt"].is_string());
-    let providers = body["providers"].as_array().cloned().unwrap_or_default();
-    let ids: Vec<&str> = providers.iter().filter_map(|p| p["id"].as_str()).collect();
-    assert_eq!(ids, vec!["claude-code", "codex", "openrouter", "cursor", "antigravity"]);
-    for provider in &providers {
-        assert_eq!(provider["status"], json!("not-configured"));
-        assert_eq!(provider["metrics"], json!([]));
-        let mut keys: Vec<&str> =
-            provider.as_object().map(|m| m.keys().map(String::as_str).collect()).unwrap_or_default();
-        keys.sort_unstable();
-        assert_eq!(keys, vec!["id", "label", "metrics", "note", "scope", "status"]);
-    }
-    assert_eq!(
-        providers[0]["note"],
-        json!("No Claude Code OAuth session found on this host. Run `claude` and sign in.")
-    );
+    assert_eq!(body["providers"], json!([]));
 }
 
 async fn owner_post(h: &Harness, body: &Value) -> Reply {

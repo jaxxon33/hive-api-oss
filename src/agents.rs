@@ -364,19 +364,6 @@ pub async fn agent_pubkey_labels(config: &Config) -> Labels {
     labels
 }
 
-/// First OpenRouter key found in any agent env file.
-pub async fn read_openrouter_key(config: &Config) -> Option<String> {
-    for name in list_agent_names(config).await {
-        if let Ok(vars) = read_agent_env(config, &name).await {
-            let key = var(&vars, "OPENROUTER_API_KEY");
-            if !key.is_empty() {
-                return Some(key.to_string());
-            }
-        }
-    }
-    None
-}
-
 const CODEX_EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
 
 fn quoted_top_level(preamble: &str, key: &str) -> Option<String> {
