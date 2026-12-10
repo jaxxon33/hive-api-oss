@@ -125,6 +125,8 @@ fn allowed(rest: &str) -> bool {
         ["agents"] | ["providers"] => true,
         ["agents", id] | ["providers", id] => id_ok(id),
         ["agents", id, action] => id_ok(id) && matches!(*action, "authorize" | "start" | "stop"),
+        // A subscription connection's sign-in check (agentd `provider-check-v1`).
+        ["providers", id, "check"] => id_ok(id),
         _ => false,
     }
 }
@@ -238,10 +240,28 @@ mod tests {
 
     #[test]
     fn only_owner_paths_are_forwarded() {
-        for ok in ["agents", "providers", "agents/abc123", "agents/abc123/authorize", "providers/my-openai"] {
+        for ok in [
+            "agents",
+            "providers",
+            "agents/abc123",
+            "agents/abc123/authorize",
+            "providers/my-openai",
+            "providers/claude/check",
+        ] {
             assert!(allowed(ok), "{ok}");
         }
-        for bad in ["health", "agents/../health", "agents/a/b/c", "agents/a/delete", "", "agents/", "agents/a%2F"] {
+        for bad in [
+            "health",
+            "agents/../health",
+            "agents/a/b/c",
+            "agents/a/delete",
+            "",
+            "agents/",
+            "agents/a%2F",
+            "providers/a/start",
+            "providers//check",
+            "agents/a/check",
+        ] {
             assert!(!allowed(bad), "{bad}");
         }
     }
