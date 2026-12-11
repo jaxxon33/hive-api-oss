@@ -376,6 +376,43 @@ SELECT EXISTS (
 )::text
 "#;
 
+/// Channel facts for one caller's title lookup.
+///
+/// `__LIST__` is a comma-separated list of `decode('<64 hex>', 'hex')`.
+/// `__CALLER__` is that caller's pubkey, 64 hex. One JSON row per requested
+/// id that is itself a live kind-9 event in a channel that has not been
+/// deleted. The id is matched only as `events.id`. Replies are not followed
+/// through `thread_metadata`: a newer reply in another channel (an open
+/// channel answering a private or DM root) must not replace the root's
+/// channel. Unknown ids and deleted channels produce no row. `member` is an
+/// active `channel_members` row. `relayMember` is a `relay_members` row. The
+/// caller decides which of those may see a title; this query does not hide
+/// rows the caller cannot read.
+pub const TITLE_ACCESS: &str = r#"
+SELECT json_build_object(
+  'rootId', encode(e.id, 'hex'),
+  'channelId', c.id::text,
+  'channelType', c.channel_type::text,
+  'visibility', c.visibility::text,
+  'member', EXISTS (
+    SELECT 1 FROM channel_members m
+    WHERE m.community_id = c.community_id AND m.channel_id = c.id
+      AND m.pubkey = decode('__CALLER__', 'hex') AND m.removed_at IS NULL
+  ),
+  'relayMember', EXISTS (
+    SELECT 1 FROM relay_members rm
+    WHERE rm.community_id = c.community_id AND lower(rm.pubkey) = '__CALLER__'
+  )
+)::text
+FROM events e
+JOIN channels c ON c.community_id = e.community_id AND c.id = e.channel_id
+  AND c.deleted_at IS NULL
+WHERE e.community_id = '__COMMUNITY__'::uuid
+  AND e.id IN (__LIST__)
+  AND e.kind = 9
+  AND e.deleted_at IS NULL
+"#;
+
 /// Substitute `__NAME__` tokens.
 pub fn fill(template: &str, pairs: &[(&str, &str)]) -> String {
     pairs.iter().fold(template.to_string(), |sql, (name, value)| sql.replace(&format!("__{name}__"), value))
@@ -593,6 +630,14 @@ LIMIT 200
 #[cfg(test)]
 mod tests {
     use super::sql_quote;
+
+    #[test]
+    fn title_access_matches_the_root_event_only() {
+        let sql = super::TITLE_ACCESS;
+        assert!(sql.contains("e.id IN (__LIST__)"));
+        assert!(!sql.contains("thread_metadata"), "a reply must not rehome the root");
+        assert!(!sql.contains("root_event_id"));
+    }
 
     #[test]
     fn sql_quote_doubles_quotes_and_drops_tokens() {

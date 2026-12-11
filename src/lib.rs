@@ -25,6 +25,7 @@ pub mod routes;
 pub mod setup;
 pub mod state;
 pub mod state_file;
+pub mod title_access;
 pub mod titles;
 pub mod triage;
 pub mod units;

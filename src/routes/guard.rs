@@ -12,7 +12,9 @@ use crate::auth::gate::{
     authorization_values, authorize_desktop_read, authorize_desktop_stop, authorize_owner_write, device_for,
     has_bearer, has_device_scheme, has_nostr_scheme, read_device_token, WriteAuth, WriteNeed,
 };
-use crate::auth::nip98::{consume_nip98_event, decode_nostr_header, verify_request_event, RequestFacts};
+use crate::auth::nip98::{
+    consume_nip98_event, decode_nostr_header, verify_caller_request, verify_request_event, RequestFacts,
+};
 use crate::auth::session::{read_cookie, session_valid};
 use crate::auth::store::read_auth_store;
 use crate::jstime::now_ms;
@@ -150,6 +152,39 @@ pub async fn authorize_desktop_view(state: &AppState, req: &Req<'_>) -> WriteAut
 /// off): owner session + CSRF, NIP-98 owner, or a device with `desktop_stop`.
 pub async fn authorize_desktop_stop_request(state: &AppState, req: &Req<'_>) -> WriteAuth {
     desktop_gate(state, req, authorize_desktop_stop).await
+}
+
+/// A NIP-98 signature from any pubkey, consumed so it cannot be replayed.
+///
+/// Not the owner gate: thread titles are read by the agent that signed, and
+/// channel access is checked afterwards. A missing, mixed, or bad signature
+/// is a 401 with the same message an unsigned request gets, except two Nostr
+/// headers, which are refused as ambiguous.
+pub async fn authorize_nip98_caller(state: &AppState, req: &Req<'_>) -> Result<String, (u16, String)> {
+    let unsigned = (401, "sign this request (Authorization: Nostr)".to_string());
+    if has_bearer(req.headers) || has_device_scheme(req.headers) || !has_nostr_scheme(req.headers) {
+        return Err(unsigned);
+    }
+    let nostr: Vec<String> = authorization_values(req.headers)
+        .into_iter()
+        .filter(|value| value.len() >= 6 && value.get(..6).is_some_and(|scheme| scheme.eq_ignore_ascii_case("nostr ")))
+        .collect();
+    let [header] = nostr.as_slice() else {
+        return Err((401, "exactly one Nostr authorization is allowed".to_string()));
+    };
+    let now = now_ms();
+    let path_and_query = req.uri.path_and_query().map_or("/", |path| path.as_str());
+    let facts = RequestFacts { method: req.method.as_str(), path_and_query, body: req.body };
+    let event = match decode_nostr_header(header)
+        .and_then(|raw| verify_caller_request(&raw, &state.config.public_origins, &facts, now))
+    {
+        Ok(event) => event,
+        Err(error) => return Err((401, error.0)),
+    };
+    match consume_nip98_event(&event.id, event.created_at, &state.config.auth_store_path(), now).await {
+        Ok(()) => Ok(event.pubkey),
+        Err(error) => Err((401, error.0)),
+    }
 }
 
 /// Any credential this server recognises, for `HIVE_REQUIRE_AUTH`: a valid
