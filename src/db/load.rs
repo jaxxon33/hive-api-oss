@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::sql::{THREAD_CONTENT_CHARS, THREAD_EVENT_LIMIT};
@@ -695,6 +695,39 @@ pub async fn find_dm(relay: &dyn RelayData, participants: &[String]) -> Res<DmLo
         hidden: channel_id.is_some() && row.get("hidden").and_then(Value::as_bool) == Some(true),
         channel_id,
     })
+}
+
+/// One thread root and whether `caller` is a member of its channel and of the relay.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TitleAccess {
+    /// Thread root event id.
+    pub root_id: String,
+    /// Channel the root lives in.
+    pub channel_id: String,
+    /// `stream`, `forum`, `dm`, or `workflow`.
+    pub channel_type: String,
+    /// `open` or a private visibility.
+    pub visibility: String,
+    /// Active channel membership (removed members are false).
+    pub member: bool,
+    /// Row in `relay_members`.
+    pub relay_member: bool,
+}
+
+/// Channel facts for `roots`. Roots with no live event, or whose channel was
+/// deleted, are absent. This does not apply the read rule; see
+/// [`crate::title_access`].
+pub async fn load_title_access(relay: &dyn RelayData, caller: &str, roots: &[String]) -> Res<Vec<TitleAccess>> {
+    let mut out = Vec::new();
+    for line in relay.title_access_rows(caller, roots).await? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        out.push(serde_json::from_str(trimmed)?);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

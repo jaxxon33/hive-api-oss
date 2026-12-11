@@ -49,6 +49,9 @@ pub struct FakeRelay {
     pub dms: Vec<(Vec<String>, Value)>,
     /// Owner routine rows (scheduled workflows).
     pub routines: Vec<Value>,
+    /// Title-access rows (`rootId`, `channelId`, `channelType`, `visibility`,
+    /// `member`, `relayMember`). The route applies the read rule itself.
+    pub title_channels: Vec<Value>,
 }
 
 impl RelayData for FakeRelay {
@@ -93,6 +96,20 @@ impl RelayData for FakeRelay {
     }
     fn routine_rows(&self) -> BoxFuture<'_, Res<Vec<String>>> {
         Box::pin(async move { Ok(self.routines.iter().map(Value::to_string).collect()) })
+    }
+    fn title_access_rows<'a>(&'a self, _caller: &'a str, roots: &'a [String]) -> BoxFuture<'a, Res<Vec<String>>> {
+        Box::pin(async move {
+            Ok(self
+                .title_channels
+                .iter()
+                .filter(|row| {
+                    row.get("rootId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|root| roots.iter().any(|wanted| wanted == root))
+                })
+                .map(Value::to_string)
+                .collect())
+        })
     }
     fn dm_row<'a>(&'a self, hash: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
         Box::pin(async move {
@@ -193,6 +210,11 @@ pub fn harness_with_usage_source() -> Harness {
             config.usage_source_token = Some("fixture-feed-token".into());
         },
     )
+}
+
+/// Like [`harness_requiring_auth`], with the caller's relay rows.
+pub fn harness_requiring_auth_with(make_relay: impl FnOnce(&str) -> FakeRelay) -> Harness {
+    harness_config(make_relay, None, None, |config| config.require_auth = true)
 }
 
 fn harness_full(

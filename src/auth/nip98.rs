@@ -164,12 +164,9 @@ pub fn decode_nostr_header(value: &str) -> Res<Value> {
     serde_json::from_slice(&bytes).map_err(|_| invalid())
 }
 
-/// Verify a per-request NIP-98 event as owner authentication:
-/// owner key, kind 27235, `created_at` within ±60s, exactly one `u` tag equal
-/// to a configured public origin plus the request's path and query, exactly
-/// one `method` tag equal to the request method, and (for requests with a
-/// body) a `payload` tag equal to the hex sha256 of the raw body.
+/// Verify a per-request NIP-98 event as owner authentication.
 ///
+/// Same checks as [`verify_caller_request`], and the signer must be the owner.
 /// Replay protection is separate: see [`consume_nip98_event`].
 pub fn verify_request_event(
     raw: &Value,
@@ -178,12 +175,29 @@ pub fn verify_request_event(
     request: &RequestFacts<'_>,
     now_ms: i64,
 ) -> Res<SignedEvent> {
+    let event = verify_caller_request(raw, public_origins, request, now_ms)?;
+    if event.pubkey != owner_pubkey.to_lowercase() {
+        return Err(Error::new("NIP-98 event must be signed by the owner key"));
+    }
+    Ok(event)
+}
+
+/// Verify a per-request NIP-98 event from any signer: kind 27235, `created_at`
+/// within ±60s, exactly one `u` tag equal to a configured public origin plus
+/// the request's path and query, exactly one `method` tag equal to the request
+/// method, and (for requests with a body) a `payload` tag equal to the hex
+/// sha256 of the raw body. The caller's pubkey is [`SignedEvent::pubkey`].
+///
+/// Replay protection is separate: see [`consume_nip98_event`].
+pub fn verify_caller_request(
+    raw: &Value,
+    public_origins: &[String],
+    request: &RequestFacts<'_>,
+    now_ms: i64,
+) -> Res<SignedEvent> {
     let event = parse_signed_event(raw)?;
     if event.kind != 27235 {
         return Err(Error::new("NIP-98 event kind must be 27235"));
-    }
-    if event.pubkey != owner_pubkey.to_lowercase() {
-        return Err(Error::new("NIP-98 event must be signed by the owner key"));
     }
     assert_recent(&event, LOGIN_WINDOW_SECS, now_ms)?;
     let urls = event.tag_values("u");

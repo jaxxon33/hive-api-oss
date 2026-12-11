@@ -350,6 +350,25 @@ impl RelayData for PgRelay {
         })
     }
 
+    fn title_access_rows<'a>(&'a self, caller: &'a str, roots: &'a [String]) -> BoxFuture<'a, Res<Vec<String>>> {
+        Box::pin(async move {
+            let caller = assert_hex64(caller, "caller")?;
+            let mut decoded = Vec::new();
+            for root in roots {
+                decoded.push(format!("decode('{}', 'hex')", assert_hex64(root, "root id")?));
+            }
+            if decoded.is_empty() {
+                return Ok(Vec::new());
+            }
+            let statement = fill(
+                sql::TITLE_ACCESS,
+                &[("COMMUNITY", &self.community), ("CALLER", &caller), ("LIST", &decoded.join(", "))],
+            );
+            let sets = self.read(&[statement], false).await?;
+            text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())
+        })
+    }
+
     fn dm_row<'a>(&'a self, participant_hash: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
         Box::pin(async move {
             let hash = assert_hex64(participant_hash, "participant hash")?;

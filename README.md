@@ -23,6 +23,7 @@ signed kind 9/9007/9000/9001/7/5/41010 events straight to the relay's `POST /eve
 | `GET /api/triage` | Full payload. `?summary=1` → `{revision, generatedAt, needsYou}`; `?view=compact` drops settled threads and shortens text. Gzip when the client accepts it. |
 | `POST /api/triage` | `settle`, `unsettle`, `snooze`, `wake`, `priority`, `follow_up`, `clear_follow_up`, `seed`, `seed_resurface`, `seed_done`, `dismiss`, `accept` (exactly what buzz-ui's `parseTriageAction` accepts). Same gate as `authorizeOwnerWrite`. `accept` returns `refused: [rootId]` for suggestions that are stale. |
 | `GET /api/triage/thread?root=` | Thread events (newest 200, oldest first), `ownerPubkey`, `total`, `truncated`. Replies include `replyTo` when the relay resolved their parent. `focus=<event>` includes that event when it is older than the newest page and sets `anchored`. |
+| `GET /api/titles?root=` | Stored titles from `titles.json`. Repeat `root` (at most 100; more is 400). NIP-98 from any signer, not a shared token. `{"titles":{"<root>":{"title","channelId"}}}`. A root the caller cannot read is omitted, the same as a missing root. See [Thread titles](docs/THREAD_TITLES.md). |
 | `GET /api/search?q=` | Kind-9 full-text search in channels the owner can read. Optional `root=` limits one thread. Each item has `eventId`, `rootId`, `channelId`, `channelName`, `label`, `createdAt`, `snippet`. Fewer than two characters returns no items. |
 | `POST /api/triage/proposals` | The beekeeper's suggestions. Bearer token only. |
 | `GET`, `POST /api/auth/device` | TV pairing: `start`, `poll`, and token status. |
@@ -66,6 +67,8 @@ of buzz-ui. Restart is the one agent action.
   `rootSnippet`. A title is written once and kept as the thread grows.
   Titles are saved in `titles.json` beside `triage.json`.
   `HIVE_TITLES=off` disables them; `HIVE_TITLE_MODEL` picks the model.
+  `GET /api/titles` serves that file to a NIP-98 caller who can read the
+  channel. Stock Buzz Desktop does not call it, so it still shows the snippet.
 - `/api/gx10/system` fetches the activity service with an HTTP client instead of
   `curl`, so its `error` text for connection failures differs.
 - Pubkeys of agents without `BUZZ_ACP_PUBKEY` are derived in-process from

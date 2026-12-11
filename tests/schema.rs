@@ -1004,3 +1004,124 @@ async fn people_and_dm_lookup_read_relay_members_and_the_participant_hash() {
     assert_eq!(found(with_stranger), (None, false), "a deleted DM is skipped");
     assert_eq!(found(with_agent2), (None, false), "a stream channel is not a DM");
 }
+
+#[tokio::test]
+async fn title_access_names_the_channel_and_the_callers_membership() {
+    let Some(url) = database_url() else { return };
+    let pool = PgPoolOptions::new().max_connections(2).connect(&url).await.unwrap();
+    let seed = Seed::new(pool.clone()).await;
+    sqlx::query("INSERT INTO relay_members (community_id, pubkey, role) VALUES ($1, $2, 'member')")
+        .bind(seed.community)
+        .bind(AGENT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let created = "2026-09-01T00:00:00Z";
+    let open = seed.channel("open", "stream", "open", created, false, false).await;
+    let hidden = seed.channel("hidden", "stream", "private", created, false, false).await;
+    let joined = seed.channel("joined", "forum", "private", created, false, false).await;
+    let dm = seed.channel("dm", "dm", "private", created, false, false).await;
+    let gone = seed.channel("gone", "stream", "private", created, false, true).await;
+    seed.member(joined, AGENT, "member", created, false).await;
+    seed.member(dm, AGENT, "member", created, false).await;
+    seed.member(hidden, OWNER, "owner", created, false).await;
+    let (open_root, hidden_root, joined_root, dm_root, gone_root) =
+        (hid(11, 1), hid(11, 2), hid(11, 3), hid(11, 4), hid(11, 5));
+    for (channel, id) in
+        [(&open, &open_root), (&hidden, &hidden_root), (&joined, &joined_root), (&dm, &dm_root), (&gone, &gone_root)]
+    {
+        seed.post(*channel, id, OWNER, created, json!([]), "hello", None).await;
+    }
+    let relay = PgRelay::new(pool, &seed.community.to_string(), OWNER).unwrap();
+    let rows = hive_api::db::load::load_title_access(
+        &relay,
+        AGENT,
+        &[open_root.clone(), hidden_root.clone(), joined_root.clone(), dm_root.clone(), gone_root.clone(), hid(11, 9)],
+    )
+    .await
+    .unwrap();
+    seed.cleanup().await;
+    let row = |id: &str| rows.iter().find(|row| row.root_id == id).expect(id);
+    let open_row = row(&open_root);
+    assert_eq!(open_row.channel_id, open.to_string());
+    assert_eq!(open_row.visibility, "open");
+    assert!(open_row.relay_member);
+    assert!(!open_row.member);
+    assert!(!row(&hidden_root).member);
+    assert_eq!(row(&hidden_root).visibility, "private");
+    assert!(row(&joined_root).member);
+    assert_eq!(row(&dm_root).channel_type, "dm");
+    assert!(row(&dm_root).member);
+    assert!(rows.iter().all(|row| row.root_id != gone_root && row.root_id != hid(11, 9)));
+}
+
+/// A newer reply in an open channel must not move a private or DM root into
+/// that open channel. The caller here is only a relay member, so those titles
+/// must stay hidden.
+#[tokio::test]
+async fn title_access_does_not_follow_a_reply_into_another_channel() {
+    let Some(url) = database_url() else { return };
+    let pool = PgPoolOptions::new().max_connections(2).connect(&url).await.unwrap();
+    let seed = Seed::new(pool.clone()).await;
+    sqlx::query("INSERT INTO relay_members (community_id, pubkey, role) VALUES ($1, $2, 'member')")
+        .bind(seed.community)
+        .bind(AGENT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let root_at = "2026-09-01T00:00:00Z";
+    let reply_at = "2026-10-02T00:00:00Z";
+    let private = seed.channel("hidden", "stream", "private", root_at, false, false).await;
+    let dm = seed.channel("dm", "dm", "private", root_at, false, false).await;
+    let open = seed.channel("open", "stream", "open", root_at, false, false).await;
+    seed.member(private, OWNER, "owner", root_at, false).await;
+    seed.member(dm, OWNER, "member", root_at, false).await;
+    let private_root = hid(12, 1);
+    let dm_root = hid(12, 2);
+    let open_root = hid(12, 3);
+    seed.post(private, &private_root, OWNER, root_at, json!([]), "private root", None).await;
+    seed.post(dm, &dm_root, OWNER, root_at, json!([]), "dm root", None).await;
+    seed.post(open, &open_root, OWNER, root_at, json!([]), "open root", None).await;
+    seed.post(
+        open,
+        &hid(12, 4),
+        AGENT,
+        reply_at,
+        json!([]),
+        "reply about the private thread",
+        Some((&private_root, root_at)),
+    )
+    .await;
+    seed.post(open, &hid(12, 5), AGENT, reply_at, json!([]), "reply about the dm", Some((&dm_root, root_at))).await;
+    let relay = PgRelay::new(pool, &seed.community.to_string(), OWNER).unwrap();
+    let rows = hive_api::db::load::load_title_access(
+        &relay,
+        AGENT,
+        &[private_root.clone(), dm_root.clone(), open_root.clone()],
+    )
+    .await
+    .unwrap();
+    seed.cleanup().await;
+    let row = |id: &str| rows.iter().find(|row| row.root_id == id).unwrap_or_else(|| panic!("missing {id}"));
+    assert_eq!(row(&private_root).channel_id, private.to_string(), "private root stays in its channel");
+    assert_eq!(row(&private_root).visibility, "private");
+    assert!(!row(&private_root).member);
+    assert_eq!(row(&dm_root).channel_id, dm.to_string(), "DM root stays in its channel");
+    assert_eq!(row(&dm_root).channel_type, "dm");
+    assert!(!row(&dm_root).member);
+    assert_eq!(row(&open_root).channel_id, open.to_string());
+    assert_eq!(row(&open_root).visibility, "open");
+    let mut saved = std::collections::BTreeMap::new();
+    saved.insert(private_root.clone(), "Secret".into());
+    saved.insert(dm_root.clone(), "Whisper".into());
+    saved.insert(open_root.clone(), "Public".into());
+    let visible = hive_api::title_access::visible_titles(
+        &[private_root.clone(), dm_root.clone(), open_root.clone()],
+        &saved,
+        &rows,
+    );
+    assert!(!visible.contains_key(&private_root), "relay member must not see the private title");
+    assert!(!visible.contains_key(&dm_root), "relay member must not see the DM title");
+    assert_eq!(visible[&open_root].title, "Public");
+    assert_eq!(visible[&open_root].channel_id, open.to_string());
+}

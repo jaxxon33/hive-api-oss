@@ -9,6 +9,7 @@ mod jobs_routes;
 mod media_routes;
 mod misc;
 mod push_routes;
+mod titles_routes;
 mod tools_routes;
 mod triage_routes;
 
@@ -26,6 +27,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/triage", get(triage_routes::get_triage).post(triage_routes::post_triage))
         .route("/api/triage/thread", get(triage_routes::get_thread))
+        .route("/api/titles", get(titles_routes::get_titles))
         .route("/api/search", get(triage_routes::get_search))
         .route("/api/triage/proposals", post(triage_routes::post_proposals))
         .route("/api/triage/media", get(media_routes::get_media))
@@ -71,7 +73,10 @@ pub fn router(state: AppState) -> Router {
 /// and setup-status handshakes and the sign-in / pairing flows (each has its
 /// own checks).
 fn open_path(path: &str) -> bool {
-    path == "/api/version" || path == "/api/setup/status" || path.starts_with("/api/auth/")
+    // `/api/titles` authenticates itself. The outer gate only accepts an owner
+    // signature, and an agent's own key would be refused before the handler
+    // could check channel access.
+    path == "/api/version" || path == "/api/setup/status" || path == "/api/titles" || path.starts_with("/api/auth/")
 }
 
 /// `HIVE_REQUIRE_AUTH`: every other route needs the owner or a paired device,

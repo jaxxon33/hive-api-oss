@@ -170,6 +170,15 @@ pub fn titles_path(state: &AppState) -> PathBuf {
     state.config.state_dir().join("titles.json")
 }
 
+/// Read `titles.json`. A missing file is an empty map. A file that is not the
+/// saved shape is an error. This does not call the model.
+pub async fn read_saved_titles(path: &std::path::Path) -> Res<BTreeMap<String, TitleEntry>> {
+    match read_json(path).await? {
+        Some(raw) => Ok(serde_json::from_value::<TitleFile>(raw)?.titles),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
 async fn run(state: AppState, llm: TitleModel) {
     let path = titles_path(&state);
     match read_json(&path).await {

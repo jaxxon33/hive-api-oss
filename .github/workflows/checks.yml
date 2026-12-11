@@ -25,6 +25,14 @@ jobs:
       - run: cargo +1.98.0 fmt --all -- --check
       - run: cargo +1.98.0 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.98.0 test --locked
+      - name: Run the title-access regression against Postgres
+        env:
+          DATABASE_URL: postgres://postgres:hive-ci@127.0.0.1:5432/postgres
+        run: |
+          set -o pipefail
+          cargo +1.98.0 test --locked --test title_access_pg -- --nocapture 2>&1 | tee title-access-pg.log
+          grep -q 'title_access_pg: ran' title-access-pg.log
+      - run: cargo +1.98.0 test --locked --manifest-path hive-titles/Cargo.toml
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: block/buzz
@@ -38,3 +46,22 @@ jobs:
           PGPASSWORD: hive-ci
           RUSTUP_TOOLCHAIN: 1.98.0
         run: scripts/test-schema.sh upstream-relay/migrations
+  hive-titles:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Rust and musl
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target x86_64-unknown-linux-musl
+          rustup default 1.98.0
+          sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build static hive-titles
+        run: scripts/build-hive-titles.sh
+      - name: Upload the static binary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hive-titles-x86_64-unknown-linux-musl
+          path: hive-titles/target/x86_64-unknown-linux-musl/release/hive-titles
+          if-no-files-found: error

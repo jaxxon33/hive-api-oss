@@ -80,4 +80,9 @@ pub trait RelayData: Send + Sync {
     fn dm_row<'a>(&'a self, _participant_hash: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
         Box::pin(async { Ok(None) })
     }
+    /// Title-lookup rows (JSON from [`sql::TITLE_ACCESS`]) for `caller` and
+    /// these thread roots. Empty when none of the roots exist.
+    fn title_access_rows<'a>(&'a self, _caller: &'a str, _roots: &'a [String]) -> BoxFuture<'a, Res<Vec<String>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
