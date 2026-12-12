@@ -49,6 +49,28 @@ pub async fn post_enabled(
     }
 }
 
+/// `GET /api/routines/{id}` → `{id, state}`: one routine looked up exactly,
+/// state `none` | `live` | `deleted` | `taken`. Read only.
+pub async fn get_routine_lookup(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    method: Method,
+    uri: Uri,
+) -> Response {
+    let req = Req { headers: &headers, method: &method, uri: &uri, body: &[] };
+    if let WriteAuth::Err { status, error } = authorize_media_read(&state, &req).await {
+        return fail(status, error);
+    }
+    if crate::db::load::canonical_uuid(&id).is_none() {
+        return fail(400, "expected a lowercase routine UUID");
+    }
+    match crate::db::load::lookup_routine(state.relay.as_ref(), &id).await {
+        Ok(lookup) => json_no_store(StatusCode::OK, &lookup),
+        Err(error) => fail(500, error),
+    }
+}
+
 /// `GET /api/routines` → `{routines:[...]}`: the owner's scheduled Buzz
 /// workflows. Read only: apps create, pause and delete them by publishing
 /// owner-signed events to the relay, never through hive-api.

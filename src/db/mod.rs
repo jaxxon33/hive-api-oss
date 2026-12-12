@@ -80,6 +80,11 @@ pub trait RelayData: Send + Sync {
     fn recipient_use_rows(&self) -> BoxFuture<'_, Res<Vec<String>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// One routine's lookup row (JSON, see [`sql::ROUTINE_LOOKUP`]); `id` is a
+    /// canonical lowercase UUID.
+    fn routine_lookup_row<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
     /// The DM row (JSON `{channelId, hidden}`) for this participant hash
     /// (hex, from [`load::dm_participant_hash`]).
     fn dm_row<'a>(&'a self, _participant_hash: &'a str) -> BoxFuture<'a, Res<Option<String>>> {

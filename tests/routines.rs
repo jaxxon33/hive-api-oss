@@ -168,3 +168,35 @@ async fn each_run_is_judged_by_the_agent_its_executed_step_names() {
     assert_eq!(list[4]["lastRun"]["result"], "noReply");
     assert_eq!(list[4]["lastRun"]["agentReplied"], false);
 }
+
+#[tokio::test]
+async fn routine_lookup_is_exact_and_reports_deleted_and_taken() {
+    let live = "6227e142-2c01-444e-a186-bca47faf27c5";
+    let gone = "6ad72669-749c-4388-84c9-989735d68b61";
+    let other = "eeeeeeee-eeee-8eee-aeee-eeeeeeeeeeee";
+    let relay = FakeRelay {
+        routine_lookups: vec![
+            (live.into(), json!({"live": true, "taken": false, "signed": true})),
+            (gone.into(), json!({"live": false, "taken": false, "signed": true})),
+            (other.into(), json!({"live": false, "taken": true, "signed": false})),
+        ],
+        ..Default::default()
+    };
+    let h = harness(relay);
+    let path = |id: &str| format!("/api/routines/{id}");
+    assert_eq!(send(&h.app, request(Method::GET, &path(live), &[], None)).await.status, StatusCode::UNAUTHORIZED);
+    let token = pair_device(&h, "view").await;
+    let auth = format!("Device {token}");
+    for (id, state) in
+        [(live, "live"), (gone, "deleted"), (other, "taken"), ("01234567-89ab-8def-8123-456789abcdef", "none")]
+    {
+        let reply = send(&h.app, request(Method::GET, &path(id), &[("authorization", &auth)], None)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.error());
+        assert_eq!(reply.json(), json!({"id": id, "state": state}));
+    }
+    // Only a canonical lowercase UUID is accepted.
+    for bad in ["6227E142-2C01-444E-A186-BCA47FAF27C5", "6227e1422c01444ea186bca47faf27c5", "x'%20OR%201=1"] {
+        let reply = send(&h.app, request(Method::GET, &path(bad), &[("authorization", &auth)], None)).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}

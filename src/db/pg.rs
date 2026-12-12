@@ -376,6 +376,16 @@ impl RelayData for PgRelay {
         })
     }
 
+    fn routine_lookup_row<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
+        Box::pin(async move {
+            // Only a canonical UUID is ever spliced into the statement.
+            let id = super::load::canonical_uuid(id).ok_or_else(|| "invalid routine id".to_string())?;
+            let statement = self.fill_owners(fill(sql::ROUTINE_LOOKUP, &[("COMMUNITY", &self.community), ("ID", &id)]));
+            let sets = self.read(&[statement], false).await?;
+            Ok(text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())?.into_iter().next())
+        })
+    }
+
     fn dm_row<'a>(&'a self, participant_hash: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
         Box::pin(async move {
             let hash = assert_hex64(participant_hash, "participant hash")?;
