@@ -764,8 +764,9 @@ async fn search_returns_the_thread_root_and_skips_unreadable_channels() {
     seed.member(mine, OWNER, "member", created, false).await;
     let root = hid(94, 2);
     seed.post(open, &root, OWNER, created, json!([]), "yellowfin yellowfin report", None).await; // ranks higher, but older
-    seed.post(open, &hid(94, 3), AGENT, "2026-09-01T00:00:01Z", json!([]), "yellowfin follow", Some((&root, created)))
-        .await;
+    let long_body = format!("{}yellowfin {}", "word ".repeat(160), "tail ".repeat(60));
+    assert_eq!(long_body.chars().position(|c| c == 'y'), Some(800));
+    seed.post(open, &hid(94, 3), AGENT, "2026-09-01T00:00:01Z", json!([]), &long_body, Some((&root, created))).await;
     seed.post(hidden, &hid(94, 1), STRANGER, created, json!([]), "secretword banana", None).await;
     seed.post(mine, &hid(94, 5), OWNER, created, json!([]), "yellowfin dm", None).await;
     seed.event(Some(open), &hid(94, 4), OWNER, created, 9, json!([]), "yellowfin deleted", true).await;
@@ -782,6 +783,7 @@ async fn search_returns_the_thread_root_and_skips_unreadable_channels() {
     assert!(hits.iter().any(|hit| hit.event_id == hid(94, 3) && hit.root_id == root));
     assert!(hits.iter().any(|hit| hit.event_id == hid(94, 5)));
     assert_eq!(hits[0].event_id, hid(94, 3), "newest match first, not best rank");
+    assert!(hits[0].snippet.contains("yellowfin"), "char-800 match must appear in snippet: {}", hits[0].snippet);
     assert!(scoped.len() == 2 && scoped.iter().all(|hit| hit.root_id == root));
     assert!(secret.is_empty());
 }

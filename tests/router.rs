@@ -356,6 +356,47 @@ async fn search_rejects_a_bad_root_and_short_queries_match_nothing() {
     assert_eq!(focus.status, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn search_endpoint_centers_char_800_and_clipped_excerpts() {
+    let long_body = format!("{}yellowfin {}", "word ".repeat(160), "tail ".repeat(60));
+    assert_eq!(long_body.chars().position(|c| c == 'y'), Some(800));
+    let h = harness_with(|owner| {
+        let mut relay = relay_with_threads(owner);
+        relay.search = vec![
+            json!({
+                "eventId": id(201),
+                "rootId": id(1),
+                "channelId": CH_DEV,
+                "channelName": "dev",
+                "pubkey": owner,
+                "createdAt": "2026-10-02T00:11:00+00:00",
+                "content": long_body,
+                "clipped": false
+            }),
+            json!({
+                "eventId": id(202),
+                "rootId": id(1),
+                "channelId": CH_DEV,
+                "channelName": "dev",
+                "pubkey": owner,
+                "createdAt": "2026-10-02T00:10:00+00:00",
+                "content": "deep yellowfin headline excerpt",
+                "clipped": true
+            }),
+        ];
+        relay
+    });
+    let reply = get(&h.app, "/api/search?q=yellowfin", &[]).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let items = reply.json()["items"].as_array().cloned().unwrap();
+    assert_eq!(items.len(), 2);
+    let s0 = items[0]["snippet"].as_str().unwrap();
+    assert!(s0.contains("yellowfin"), "char-800 match must be visible: {s0}");
+    assert!(s0.starts_with('\u{2026}') && s0.ends_with('\u{2026}'), "expected ellipses: {s0}");
+    let s1 = items[1]["snippet"].as_str().unwrap();
+    assert_eq!(s1, "\u{2026}deep yellowfin headline excerpt\u{2026}");
+}
+
 // ---- triage writes: CSRF and auth gates -------------------------------------------
 
 fn settle_body() -> Value {

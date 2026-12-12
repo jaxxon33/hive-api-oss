@@ -472,7 +472,19 @@ pub async fn search_messages(
             channel_id,
             channel_name: row.get("channelName").and_then(Value::as_str).unwrap_or("").to_string(),
             created_at: js_string(row.get("createdAt")),
-            snippet: search_snippet(row.get("content").and_then(Value::as_str), query, 200),
+            snippet: {
+                let clipped = row.get("clipped").and_then(Value::as_bool) == Some(true);
+                let mut snippet = search_snippet(row.get("content").and_then(Value::as_str), query, 200);
+                if clipped && snippet != "(attachment)" {
+                    if !snippet.starts_with('\u{2026}') {
+                        snippet.insert(0, '\u{2026}');
+                    }
+                    if !snippet.ends_with('\u{2026}') {
+                        snippet.push('\u{2026}');
+                    }
+                }
+                snippet
+            },
         });
     }
     Ok(items)

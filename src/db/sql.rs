@@ -308,7 +308,22 @@ SELECT json_build_object(
   'channelName', c.name,
   'pubkey', encode(e.pubkey, 'hex'),
   'createdAt', e.created_at,
-  'content', left(e.content, 600)
+  'content', CASE
+    WHEN char_length(e.content) <= 4000 THEN e.content
+    ELSE COALESCE(
+      NULLIF(
+        ts_headline(
+          'simple',
+          e.content,
+          search_query.query,
+          'StartSel=, StopSel=, MaxFragments=1, MaxWords=45, MinWords=20, ShortWord=0'
+        ),
+        ''
+      ),
+      left(e.content, 600)
+    )
+  END,
+  'clipped', char_length(e.content) > 4000
 )::text
 FROM events e
 CROSS JOIN LATERAL (
