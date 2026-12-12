@@ -17,7 +17,7 @@ use crate::triage::derive::build_triage;
 use crate::triage::model::{AskKind, EmptyChannel, OpenAsk, ReportKind, ThreadFacts, TriagePayload};
 use crate::triage::store::{js_string, ThreadVersion};
 use crate::triage::store_io::read_triage_store;
-use crate::triage::text::{report_kind_of, triage_snippet};
+use crate::triage::text::{report_kind_of, search_snippet, triage_snippet};
 
 /// Labels by lowercase hex pubkey.
 pub type Labels = BTreeMap<String, String>;
@@ -472,7 +472,7 @@ pub async fn search_messages(
             channel_id,
             channel_name: row.get("channelName").and_then(Value::as_str).unwrap_or("").to_string(),
             created_at: js_string(row.get("createdAt")),
-            snippet: triage_snippet(row.get("content").and_then(Value::as_str), 200),
+            snippet: search_snippet(row.get("content").and_then(Value::as_str), query, 200),
         });
     }
     Ok(items)

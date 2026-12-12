@@ -47,9 +47,53 @@ pub fn triage_snippet(content: Option<&str>, max: usize) -> String {
     clip(&flat, max)
 }
 
+/// A search-result preview that keeps the matched query visible. Whitespace is
+/// collapsed, and when the whole message does not fit the window is centred on
+/// the first case-insensitive occurrence of `query`, with a leading and/or
+/// trailing ellipsis for text cut from the front/back. A plain leading-`max`
+/// preview can drop a match that sits past the cut (e.g. at code point 800).
+pub fn search_snippet(content: Option<&str>, query: &str, max: usize) -> String {
+    let flat = content.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return "(attachment)".to_string();
+    }
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let chars: Vec<char> = flat.chars().collect();
+    let lowered = flat.to_lowercase();
+    let needle = query.trim().to_lowercase();
+    let center = match lowered.find(&needle) {
+        Some(byte) => lowered[..byte].chars().count(),
+        None => 0,
+    };
+    let half = max / 2;
+    let start = center.saturating_sub(half).min(chars.len() - max);
+    let end = start + max;
+    let body: String = chars[start..end].iter().collect();
+    let prefix = if start > 0 { "\u{2026}" } else { "" };
+    let suffix = if end < chars.len() { "\u{2026}" } else { "" };
+    format!("{prefix}{body}{suffix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_snippet_keeps_the_query_visible() {
+        // A match buried in the middle of a long message must survive the cut.
+        let text = format!("{}needle{}", "a ".repeat(300), "b ".repeat(300));
+        let out = search_snippet(Some(&text), "needle", 200);
+        assert!(out.contains("needle"), "match should be visible: {out}");
+        assert!(out.starts_with('\u{2026}'), "front should be elided: {out}");
+        assert!(out.ends_with('\u{2026}'), "back should be elided: {out}");
+        // Short text is returned whole; blank content keeps the placeholder.
+        assert_eq!(search_snippet(Some("short one"), "short", 200), "short one");
+        assert_eq!(search_snippet(Some("   "), "x", 200), "(attachment)");
+        // No match degrades to a plain leading clip.
+        assert!(search_snippet(Some(&text), "zzz", 200).starts_with("a"));
+    }
 
     #[test]
     fn snippet_never_splits_an_emoji() {
