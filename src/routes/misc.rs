@@ -8,6 +8,7 @@ use axum::Json;
 use serde_json::json;
 
 use super::fail;
+use crate::agent_tiles::{agent_quotas, uses_from_rows, AgentTiles};
 use crate::agents::list_agent_statuses;
 use crate::db::load::list_channel_members;
 use crate::gx10::get_gx10_system_activity;
@@ -81,6 +82,29 @@ pub async fn get_agents(State(state): State<AppState>) -> Response {
         Ok(agents) => (StatusCode::OK, Json(json!({ "agents": agents }))).into_response(),
         Err(error) => fail(500, error),
     }
+}
+
+/// `GET /api/agent-tiles`: pool readings for roster agents and recipient use
+/// counts. Either part is empty when unavailable, so tiles fall back to
+/// their plain look and local order.
+pub async fn get_agent_tiles(State(state): State<AppState>) -> Response {
+    let roster = match &state.config.agent_pools_file {
+        Some(path) => tokio::fs::read_to_string(path).await.ok(),
+        None => None,
+    };
+    let usage = match (&roster, &state.config.usage_source_url) {
+        (Some(_), Some(_)) => Some(state.usage.get(&state.config, false).await),
+        _ => None,
+    };
+    let now = now_ms();
+    let agents = roster.as_deref().map(|r| agent_quotas(r, usage.as_ref(), now)).unwrap_or_default();
+    let uses = state
+        .recipient_uses
+        .get(now_ms, || state.relay.recipient_use_rows())
+        .await
+        .map(|cached| uses_from_rows(&cached.value))
+        .unwrap_or_default();
+    super::json_no_store(StatusCode::OK, &AgentTiles { agents, uses })
 }
 
 /// `GET /api/channels/{id}/members`.

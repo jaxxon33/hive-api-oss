@@ -75,6 +75,11 @@ pub trait RelayData: Send + Sync {
     fn routine_rows(&self) -> BoxFuture<'_, Res<Vec<String>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// Per-pubkey counts (JSON `{pubkey, uses}`) of the owner's recent
+    /// messages that p-tag it (see [`sql::RECIPIENT_USES`]).
+    fn recipient_use_rows(&self) -> BoxFuture<'_, Res<Vec<String>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     /// The DM row (JSON `{channelId, hidden}`) for this participant hash
     /// (hex, from [`load::dm_participant_hash`]).
     fn dm_row<'a>(&'a self, _participant_hash: &'a str) -> BoxFuture<'a, Res<Option<String>>> {

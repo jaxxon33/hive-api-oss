@@ -627,6 +627,22 @@ ORDER BY w.created_at DESC, w.id
 LIMIT 200
 "#;
 
+/// How many of the owner's messages in the last 30 days p-tag each pubkey,
+/// one JSON row `{pubkey, uses}` per pubkey. Sorts agent tiles by use on every
+/// device.
+pub const RECIPIENT_USES: &str = r#"
+SELECT json_build_object('pubkey', lower(t->>1), 'uses', count(DISTINCT e.id))::text
+FROM events e
+CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(e.tags) = 'array' THEN e.tags ELSE '[]'::jsonb END) t
+WHERE e.community_id = '__COMMUNITY__'::uuid
+  AND e.kind = 9 AND e.deleted_at IS NULL
+  AND e.pubkey IN (__OWNERS__)
+  AND e.created_at > now() - interval '30 days'
+  AND jsonb_typeof(t) = 'array' AND t->>0 = 'p'
+  AND lower(t->>1) NOT IN (__OWNER_TEXTS__)
+GROUP BY lower(t->>1)
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::sql_quote;

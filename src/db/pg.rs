@@ -350,6 +350,13 @@ impl RelayData for PgRelay {
         })
     }
 
+    fn recipient_use_rows(&self) -> BoxFuture<'_, Res<Vec<String>>> {
+        Box::pin(async move {
+            let sets = self.read(&[self.fill_common(sql::RECIPIENT_USES)], false).await?;
+            text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())
+        })
+    }
+
     fn title_access_rows<'a>(&'a self, caller: &'a str, roots: &'a [String]) -> BoxFuture<'a, Res<Vec<String>>> {
         Box::pin(async move {
             let caller = assert_hex64(caller, "caller")?;

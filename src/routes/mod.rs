@@ -53,6 +53,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/setup/status", get(misc::get_setup_status))
         .route("/api/chat/config", get(misc::get_chat_config))
         .route("/api/agents", get(misc::get_agents))
+        .route("/api/agent-tiles", get(misc::get_agent_tiles))
         .route("/api/agents/{name}/restart", post(tools_routes::post_restart))
         .route("/api/channels/{id}/canvas", get(tools_routes::get_canvas))
         .route("/api/reactions", get(tools_routes::get_reactions))

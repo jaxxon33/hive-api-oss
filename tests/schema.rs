@@ -654,6 +654,37 @@ async fn working_reactions_follow_exact_threads_and_readable_bot_memberships() {
 }
 
 #[tokio::test]
+async fn recipient_uses_count_recent_owner_messages_per_tagged_pubkey() {
+    let Some(url) = database_url() else { return };
+    let pool = PgPoolOptions::new().max_connections(2).connect(&url).await.unwrap();
+    let seed = Seed::new(pool.clone()).await;
+    let channel = seed.channel("work", "stream", "open", "2026-09-01T00:00:00Z", false, false).await;
+    let ago = |days: i64| (Utc::now() - chrono::Duration::days(days)).to_rfc3339();
+    let (recent, older, stale) = (ago(1), ago(2), ago(60));
+    let p = |keys: &[&str]| json!(keys.iter().map(|k| json!(["p", k])).collect::<Vec<_>>());
+    seed.post(channel, &hid(95, 1), OWNER, &recent, p(&[AGENT, AGENT2]), "both", None).await;
+    seed.post(
+        channel,
+        &hid(95, 2),
+        OWNER,
+        &older,
+        json!([["p", AGENT.to_uppercase()], ["p", AGENT], ["p", OWNER]]),
+        "dup",
+        None,
+    )
+    .await;
+    seed.post(channel, &hid(95, 3), OWNER, &stale, p(&[AGENT2]), "too old", None).await;
+    seed.post(channel, &hid(95, 4), STRANGER, &recent, p(&[AGENT2]), "not the owner", None).await;
+    let relay = PgRelay::new(pool.clone(), &seed.community.to_string(), OWNER).unwrap();
+    let rows = relay.recipient_use_rows().await;
+    seed.cleanup().await;
+    let uses = hive_api::agent_tiles::uses_from_rows(&rows.unwrap());
+    assert_eq!(uses.get(AGENT), Some(&2), "one count per message, any case");
+    assert_eq!(uses.get(AGENT2), Some(&1), "old and other people's messages do not count");
+    assert!(!uses.contains_key(OWNER));
+}
+
+#[tokio::test]
 async fn working_reactions_include_dm_agents_but_not_the_owner() {
     let Some(url) = database_url() else { return };
     let pool = PgPoolOptions::new().max_connections(2).connect(&url).await.unwrap();
