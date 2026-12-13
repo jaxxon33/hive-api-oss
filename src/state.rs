@@ -36,6 +36,8 @@ pub struct AppState {
     pub agentd: Option<Arc<crate::routes::hosted_routes::AgentdClient>>,
     /// Shared few-second cache of relay triage rows for GET /api/triage.
     pub triage_facts: Arc<FactsCache<TriageRows>>,
+    /// Shared one-minute cache of recipient use rows for GET /api/agent-tiles.
+    pub recipient_uses: Arc<FactsCache<Vec<String>>>,
 }
 
 impl AppState {
@@ -55,6 +57,7 @@ impl AppState {
             restarts: Arc::new(crate::agents::RestartGate::default()),
             agentd: None,
             triage_facts: Arc::new(FactsCache::new(crate::db::facts_cache::TRIAGE_FACTS_TTL_MS)),
+            recipient_uses: Arc::new(FactsCache::new(crate::agent_tiles::USES_TTL_MS)),
         }
     }
 

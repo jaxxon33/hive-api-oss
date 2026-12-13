@@ -157,6 +157,23 @@ requires a bearer token, set `HIVE_USAGE_SOURCE_TOKEN` on the server.
 `/api/chat/config` exposes the `usageConfigured` flag so clients can skip quota
 polling when there is no feed. The URL and token stay on the server.
 
+To show each agent's quota on its tile, set `HIVE_AGENT_POOLS_FILE` to a JSON
+file that maps agents to pools. `GET /api/agent-tiles` then returns, per agent,
+the percent left, whether the pool is blocked (a short window at 95% or more,
+or a long window at 100%), and when it resets. A pool without a `provider` is a
+free local model. The same response counts the owner's messages from the last
+30 days per tagged pubkey, so every app can list the most-used agents first.
+
+```json
+{
+  "pools": {
+    "example": { "title": "Example", "provider": "example", "label_prefix": "Monthly" },
+    "local": { "title": "Local model" }
+  },
+  "agents": [{ "pubkey": "<64 hex>", "pool": "example" }]
+}
+```
+
 ```json
 {
   "providers": [

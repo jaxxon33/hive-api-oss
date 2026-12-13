@@ -47,6 +47,9 @@ pub struct Config {
     pub usage_source_url: Option<String>,
     /// Bearer token for [`Config::usage_source_url`].
     pub usage_source_token: Option<String>,
+    /// Optional JSON file mapping agents to quota pools
+    /// (`HIVE_AGENT_POOLS_FILE`), for the rings on agent tiles.
+    pub agent_pools_file: Option<PathBuf>,
     /// Default OpenAI-compatible base URL shown for local agents.
     pub openai_compat_base_url: String,
     /// Base URL of the host-activity service behind `/api/gx10/system`.
@@ -229,6 +232,7 @@ impl Config {
             home: home.unwrap_or_default(),
             usage_source_url: nonempty(lookup, "HIVE_USAGE_SOURCE_URL"),
             usage_source_token: nonempty(lookup, "HIVE_USAGE_SOURCE_TOKEN"),
+            agent_pools_file: nonempty(lookup, "HIVE_AGENT_POOLS_FILE").map(PathBuf::from),
             openai_compat_base_url: first(lookup, &["HIVE_OPENAI_COMPAT_BASE_URL", "OPENAI_COMPAT_BASE_URL"])
                 .unwrap_or_default(),
             ui_base_url: first(lookup, &["HIVE_UI_BASE_URL", "UI_BASE_URL"]).unwrap_or_default(),
@@ -284,6 +288,7 @@ impl Config {
             home: PathBuf::from("/nonexistent/home"),
             usage_source_url: None,
             usage_source_token: None,
+            agent_pools_file: None,
             openai_compat_base_url: "http://llm.example.test/v1".into(),
             ui_base_url: String::new(),
             titles_enabled: false,

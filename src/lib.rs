@@ -8,6 +8,7 @@
 
 #![deny(missing_docs)]
 
+pub mod agent_tiles;
 pub mod agents;
 pub mod auth;
 pub mod config;
