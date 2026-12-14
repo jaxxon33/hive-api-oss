@@ -65,6 +65,9 @@ pub struct Config {
     /// APNs settings for push notifications; `None` unless
     /// `HIVE_APNS_KEY_FILE`, `HIVE_APNS_KEY_ID` and `HIVE_APNS_TEAM_ID` are set.
     pub apns: Option<crate::push::ApnsSettings>,
+    /// FCM settings for Android push; `None` unless
+    /// `HIVE_FCM_SERVICE_ACCOUNT_FILE` is set.
+    pub fcm: Option<crate::push::FcmSettings>,
     /// Desktop live view over SSH; `None` unless `HIVE_DESKTOP_SSH_HOST`,
     /// `HIVE_DESKTOP_SSH_KEY` and `HIVE_DESKTOP_KNOWN_HOSTS` are all set.
     pub desktop: Option<crate::desktop::DesktopSettings>,
@@ -121,6 +124,12 @@ fn apns(lookup: &dyn Fn(&str) -> Option<String>) -> Option<crate::push::ApnsSett
         key_id: nonempty(lookup, "HIVE_APNS_KEY_ID")?,
         team_id: nonempty(lookup, "HIVE_APNS_TEAM_ID")?,
         topic: nonempty(lookup, "HIVE_APNS_TOPIC").unwrap_or_else(|| "au.net.x.hive2pad".into()),
+    })
+}
+
+fn fcm(lookup: &dyn Fn(&str) -> Option<String>) -> Option<crate::push::FcmSettings> {
+    Some(crate::push::FcmSettings {
+        service_account_file: PathBuf::from(nonempty(lookup, "HIVE_FCM_SERVICE_ACCOUNT_FILE")?),
     })
 }
 
@@ -240,6 +249,7 @@ impl Config {
             title_model: nonempty(lookup, "HIVE_TITLE_MODEL").unwrap_or_default(),
             media_s3: media_s3(lookup)?,
             apns: apns(lookup),
+            fcm: fcm(lookup),
             desktop,
             desktop_warning,
             desktop_control_origin: desktop_control_origin(lookup)?,
@@ -295,6 +305,7 @@ impl Config {
             title_model: String::new(),
             media_s3: None,
             apns: None,
+            fcm: None,
             desktop: None,
             desktop_warning: None,
             desktop_control_origin: None,

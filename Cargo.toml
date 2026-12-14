@@ -30,6 +30,7 @@ hex = "0.4"
 nostr = "0.44"
 rand = "0.10"
 regex = "1"
+ring = "0.17"
 reqwest = { version = "0.13", features = ["json", "rustls", "http2"], default-features = false }
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8", "pem"] }
 serde = { version = "1", features = ["derive"] }
