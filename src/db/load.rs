@@ -1076,6 +1076,45 @@ pub fn routines_from_rows(rows: &[String], now_ms: i64) -> Vec<Routine> {
         .collect()
 }
 
+/// A routine id in canonical lowercase hyphenated form, or None.
+pub fn canonical_uuid(id: &str) -> Option<String> {
+    let parsed = uuid::Uuid::parse_str(id).ok()?;
+    let text = parsed.hyphenated().to_string();
+    (text == id).then_some(text)
+}
+
+/// The exact state of one routine id: `none` (never signed), `live`,
+/// `deleted` (signed once, no longer runs) or `taken` (another key's workflow).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RoutineLookup {
+    /// The routine id asked for.
+    pub id: String,
+    /// `none`, `live`, `deleted` or `taken`.
+    pub state: &'static str,
+}
+
+/// The lookup state from one [`crate::db::sql::ROUTINE_LOOKUP`] row.
+pub fn routine_lookup_from_row(id: &str, row: Option<&str>) -> RoutineLookup {
+    let value = row.and_then(|line| serde_json::from_str::<Value>(line.trim()).ok()).unwrap_or(Value::Null);
+    let flag = |name: &str| value.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let state = if flag("taken") {
+        "taken"
+    } else if flag("live") {
+        "live"
+    } else if flag("signed") {
+        "deleted"
+    } else {
+        "none"
+    };
+    RoutineLookup { id: id.to_string(), state }
+}
+
+/// Looks up one routine id exactly.
+pub async fn lookup_routine(relay: &dyn RelayData, id: &str) -> Res<RoutineLookup> {
+    let row = relay.routine_lookup_row(id).await?;
+    Ok(routine_lookup_from_row(id, row.as_deref()))
+}
+
 /// The owner's routines, newest first.
 pub async fn list_routines(relay: &dyn RelayData, now_ms: i64) -> Res<Vec<Routine>> {
     Ok(routines_from_rows(&relay.routine_rows().await?, now_ms))

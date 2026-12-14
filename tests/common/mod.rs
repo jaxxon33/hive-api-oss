@@ -54,6 +54,8 @@ pub struct FakeRelay {
     pub title_channels: Vec<Value>,
     /// Search hit rows returned by `search_rows`.
     pub search: Vec<Value>,
+    /// Lookup rows by routine id (see `sql::ROUTINE_LOOKUP`).
+    pub routine_lookups: Vec<(String, Value)>,
 }
 
 impl RelayData for FakeRelay {
@@ -115,6 +117,9 @@ impl RelayData for FakeRelay {
                 .map(Value::to_string)
                 .collect())
         })
+    }
+    fn routine_lookup_row<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
+        Box::pin(async move { Ok(self.routine_lookups.iter().find(|(k, _)| k == id).map(|(_, v)| v.to_string())) })
     }
     fn dm_row<'a>(&'a self, hash: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
         Box::pin(async move {

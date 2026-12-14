@@ -579,6 +579,22 @@ WHERE c.community_id = '__COMMUNITY__'::uuid
 LIMIT 1
 "#;
 
+/// One routine id, looked up exactly (the listing is not a lookup): `live` when
+/// an owner-signed workflow with this id exists, `signed` when the owner (or an
+/// alias) ever signed a definition for it, including a deleted one, and `taken`
+/// when someone else's workflow holds the id. Apps creating a routine from an
+/// agent's card use it to write at most once and never over a later edit.
+pub const ROUTINE_LOOKUP: &str = r#"
+SELECT json_build_object(
+  'live', EXISTS (SELECT 1 FROM workflows w WHERE w.community_id = '__COMMUNITY__'::uuid
+    AND w.id = '__ID__'::uuid AND w.owner_pubkey IN (__OWNERS__) AND w.status::text <> 'archived'),
+  'taken', EXISTS (SELECT 1 FROM workflows w WHERE w.community_id = '__COMMUNITY__'::uuid
+    AND w.id = '__ID__'::uuid AND w.owner_pubkey NOT IN (__OWNERS__)),
+  'signed', EXISTS (SELECT 1 FROM events e WHERE e.community_id = '__COMMUNITY__'::uuid
+    AND e.kind = 30620 AND e.d_tag = '__ID__' AND e.pubkey IN (__OWNERS__))
+)::text
+"#;
+
 /// Owner routines: scheduled workflows (kind 30620) the owner (or an owner
 /// alias) signed, one JSON row each, newest first. `revision` is the current
 /// definition event id, which a signed update must name (`expected-revision`).
