@@ -68,6 +68,11 @@ pub struct AgentQuota {
     pub blocked: bool,
     /// When a blocked pool frees up, or when the window `left` reads resets.
     pub resets_at: Option<String>,
+    /// Length of the window `left` reads, so apps can draw a pace tick
+    /// (how far through the window we are) that moves between fetches.
+    /// `null` when blocked or when the window has no length or reset time.
+    #[serde(serialize_with = "js_number_opt")]
+    pub window_seconds: Option<f64>,
     /// A very small pool whose percentages overstate real headroom.
     pub small: bool,
 }
@@ -149,8 +154,8 @@ fn pool_windows(usage: &UsagePayload, provider: &str, prefix: Option<&str>) -> O
     (!windows.is_empty()).then_some(windows)
 }
 
-/// `(left, blocked, resets_at)` for a metered pool.
-fn metered(windows: &[Window], now: i64) -> (Option<f64>, bool, Option<String>) {
+/// `(left, blocked, resets_at, window_seconds)` for a metered pool.
+fn metered(windows: &[Window], now: i64) -> (Option<f64>, bool, Option<String>, Option<f64>) {
     let top = windows.iter().map(|w| w.used).fold(0.0, f64::max);
     let blockers: Vec<&Window> = windows.iter().filter(|w| w.blocks(now)).collect();
     if !blockers.is_empty() {
@@ -159,7 +164,7 @@ fn metered(windows: &[Window], now: i64) -> (Option<f64>, bool, Option<String>) 
         } else {
             None
         };
-        return (Some((100.0 - top).clamp(0.0, 100.0)), true, free_at);
+        return (Some((100.0 - top).clamp(0.0, 100.0)), true, free_at, None);
     }
     let best = windows
         .iter()
@@ -167,8 +172,13 @@ fn metered(windows: &[Window], now: i64) -> (Option<f64>, bool, Option<String>) 
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(w, _)| w);
     match best {
-        Some(w) => (Some((100.0 - w.used).clamp(0.0, 100.0)), false, w.resets_at.as_ref().map(|(t, _)| t.clone())),
-        None => (Some((100.0 - top).clamp(0.0, 100.0)), false, None),
+        Some(w) => (
+            Some((100.0 - w.used).clamp(0.0, 100.0)),
+            false,
+            w.resets_at.as_ref().map(|(t, _)| t.clone()),
+            w.seconds.filter(|s| *s > 0.0),
+        ),
+        None => (Some((100.0 - top).clamp(0.0, 100.0)), false, None, None),
     }
 }
 
@@ -193,13 +203,14 @@ pub fn agent_quotas(roster: &str, usage: Option<&UsagePayload>, now: i64) -> Vec
                 left: None,
                 blocked: false,
                 resets_at: None,
+                window_seconds: None,
                 small: pool.small,
             };
             let Some(provider) = pool.provider.as_deref() else { return Some(AgentQuota { free: true, ..base }) };
             let windows = usage.and_then(|u| pool_windows(u, provider, pool.label_prefix.as_deref()));
             let Some(windows) = windows else { return Some(base) };
-            let (left, blocked, resets_at) = metered(&windows, now);
-            Some(AgentQuota { left, blocked, resets_at, ..base })
+            let (left, blocked, resets_at, window_seconds) = metered(&windows, now);
+            Some(AgentQuota { left, blocked, resets_at, window_seconds, ..base })
         })
         .collect()
 }
@@ -277,6 +288,7 @@ mod tests {
         assert_eq!(q.len(), 1);
         assert!(q[0].blocked, "a 5-hour window at 95% or more blocks the pool");
         assert_eq!(q[0].resets_at.as_deref(), Some(iso_ms(NOW + 7_800_000).as_str()));
+        assert_eq!(q[0].window_seconds, None, "a blocked pool has no pace tick");
 
         let u = usage(vec![provider(
             "claude-code",
@@ -287,6 +299,7 @@ mod tests {
         assert!(!q[0].blocked);
         assert_eq!(q[0].left, Some(94.0), "left reads the paced weekly window, like the quota board");
         assert_eq!(q[0].resets_at.as_deref(), Some(iso_ms(NOW + 4 * 86_400_000).as_str()));
+        assert_eq!(q[0].window_seconds, Some(WEEK), "the window length comes with its reset, for the pace tick");
     }
 
     #[test]
@@ -342,6 +355,7 @@ mod tests {
         let value = serde_json::to_value(&tiles).unwrap();
         assert_eq!(value["agents"][0]["left"], json!(94));
         assert_eq!(value["agents"][0]["poolTitle"], json!("Claude"));
+        assert_eq!(value["agents"][0]["windowSeconds"], json!(604_800));
         assert_eq!(value["uses"][B], json!(3));
     }
 
