@@ -52,6 +52,8 @@ pub struct FakeRelay {
     /// Title-access rows (`rootId`, `channelId`, `channelType`, `visibility`,
     /// `member`, `relayMember`). The route applies the read rule itself.
     pub title_channels: Vec<Value>,
+    /// Search hit rows returned by `search_rows`.
+    pub search: Vec<Value>,
 }
 
 impl RelayData for FakeRelay {
@@ -72,6 +74,9 @@ impl RelayData for FakeRelay {
     }
     fn profile_rows(&self) -> BoxFuture<'_, Res<Vec<(String, String)>>> {
         Box::pin(async move { Ok(self.profiles.clone()) })
+    }
+    fn search_rows<'a>(&'a self, _query: &'a str, _root: Option<&'a str>) -> BoxFuture<'a, Res<Vec<String>>> {
+        Box::pin(async move { Ok(self.search.iter().map(Value::to_string).collect()) })
     }
     fn thread_version_rows<'a>(&'a self, _roots: &'a [String]) -> BoxFuture<'a, Res<Vec<String>>> {
         Box::pin(async move { Ok(self.versions.iter().map(Value::to_string).collect()) })

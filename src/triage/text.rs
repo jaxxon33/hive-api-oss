@@ -47,9 +47,111 @@ pub fn triage_snippet(content: Option<&str>, max: usize) -> String {
     clip(&flat, max)
 }
 
+/// Locate the first case-insensitive match of `query` in `chars`, mapping byte
+/// offsets in the lowercased text back to original code-point indices so
+/// case-expanding characters (such as `İ`) cannot skew the window.
+fn find_match_char_span(chars: &[char], query: &str) -> Option<(usize, usize)> {
+    let mut lowered = String::with_capacity(chars.len());
+    let mut byte_to_char: Vec<(usize, usize)> = Vec::with_capacity(chars.len() + 1);
+    for (idx, &ch) in chars.iter().enumerate() {
+        byte_to_char.push((lowered.len(), idx));
+        for lc in ch.to_lowercase() {
+            lowered.push(lc);
+        }
+    }
+    byte_to_char.push((lowered.len(), chars.len()));
+
+    let locate = |needle: &str| -> Option<(usize, usize)> {
+        if needle.is_empty() {
+            return None;
+        }
+        let start_byte = lowered.find(needle)?;
+        let end_byte = start_byte + needle.len();
+        let start_idx = match byte_to_char.binary_search_by_key(&start_byte, |&(b, _)| b) {
+            Ok(i) => byte_to_char[i].1,
+            Err(i) => byte_to_char[i.saturating_sub(1)].1,
+        };
+        let end_idx = match byte_to_char.binary_search_by_key(&end_byte, |&(b, _)| b) {
+            Ok(i) => byte_to_char[i].1,
+            Err(i) => byte_to_char[i.min(byte_to_char.len() - 1)].1,
+        };
+        Some((start_idx, end_idx))
+    };
+
+    let collapsed = query.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if let Some(span) = locate(&collapsed) {
+        return Some(span);
+    }
+    for raw in query.split_whitespace() {
+        if raw.starts_with('-') || raw.eq_ignore_ascii_case("or") {
+            continue;
+        }
+        let term = raw.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        if let Some(span) = locate(&term) {
+            return Some(span);
+        }
+    }
+    None
+}
+
+/// A search-result preview that keeps the matched query visible. Whitespace is
+/// collapsed, and when the whole message does not fit the window is centred on
+/// the first case-insensitive occurrence of `query` (or its first matching term
+/// for multi-word queries), with a leading and/or trailing ellipsis for text
+/// cut from the front/back.
+pub fn search_snippet(content: Option<&str>, query: &str, max: usize) -> String {
+    let flat = content.unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return "(attachment)".to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let chars: Vec<char> = flat.chars().collect();
+    if chars.len() <= max {
+        return flat;
+    }
+    let start = match find_match_char_span(&chars, query) {
+        Some((match_start, match_end)) => {
+            let mid = match_start + (match_end.saturating_sub(match_start)) / 2;
+            mid.saturating_sub(max / 2).min(match_start).min(chars.len() - max)
+        }
+        None => 0,
+    };
+    let end = start + max;
+    let body: String = chars[start..end].iter().collect();
+    let prefix = if start > 0 { "\u{2026}" } else { "" };
+    let suffix = if end < chars.len() { "\u{2026}" } else { "" };
+    format!("{prefix}{body}{suffix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_snippet_keeps_the_query_visible() {
+        // A match at character 800 of a long message must survive the cut.
+        let text = format!("{}needle {}", "a ".repeat(400), "b ".repeat(200));
+        assert_eq!(text.chars().position(|c| c == 'n'), Some(800));
+        let out = search_snippet(Some(&text), "needle", 200);
+        assert!(out.contains("needle"), "char-800 match should be visible: {out}");
+        assert!(out.starts_with('\u{2026}'), "front should be elided: {out}");
+        assert!(out.ends_with('\u{2026}'), "back should be elided: {out}");
+        // Case-expanding Unicode before the match must not shift the window off it.
+        let unicode = format!("{} needle {}", "İ".repeat(800), "z".repeat(300));
+        let u_out = search_snippet(Some(&unicode), "NEEDLE", 200);
+        assert!(u_out.contains("needle"), "unicode-prefixed match should be visible: {u_out}");
+        // Multi-word non-adjacent query centres on a matching term.
+        let multi = format!("{}alpha {}beta {}", "x ".repeat(400), "y ".repeat(150), "z ".repeat(100));
+        let m_out = search_snippet(Some(&multi), "alpha   beta", 200);
+        assert!(m_out.contains("alpha"), "multi-word match should be visible: {m_out}");
+        // Short text is returned whole; blank content keeps the placeholder.
+        assert_eq!(search_snippet(Some("short one"), "short", 200), "short one");
+        assert_eq!(search_snippet(Some("   "), "x", 200), "(attachment)");
+        // No match degrades to a plain leading clip.
+        assert!(search_snippet(Some(&text), "zzz", 200).starts_with("a"));
+    }
 
     #[test]
     fn snippet_never_splits_an_emoji() {
