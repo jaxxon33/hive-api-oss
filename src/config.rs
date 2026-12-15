@@ -68,6 +68,8 @@ pub struct Config {
     /// FCM settings for Android push; `None` unless
     /// `HIVE_FCM_SERVICE_ACCOUNT_FILE` is set.
     pub fcm: Option<crate::push::FcmSettings>,
+    /// Google Drive video; `None` unless `HIVE_DRIVE_SERVICE_ACCOUNT_FILE` is set.
+    pub drive: Option<crate::drive::DriveSettings>,
     /// Desktop live view over SSH; `None` unless `HIVE_DESKTOP_SSH_HOST`,
     /// `HIVE_DESKTOP_SSH_KEY` and `HIVE_DESKTOP_KNOWN_HOSTS` are all set.
     pub desktop: Option<crate::desktop::DesktopSettings>,
@@ -124,6 +126,12 @@ fn apns(lookup: &dyn Fn(&str) -> Option<String>) -> Option<crate::push::ApnsSett
         key_id: nonempty(lookup, "HIVE_APNS_KEY_ID")?,
         team_id: nonempty(lookup, "HIVE_APNS_TEAM_ID")?,
         topic: nonempty(lookup, "HIVE_APNS_TOPIC").unwrap_or_else(|| "au.net.x.hive2pad".into()),
+    })
+}
+
+fn drive(lookup: &dyn Fn(&str) -> Option<String>) -> Option<crate::drive::DriveSettings> {
+    Some(crate::drive::DriveSettings {
+        service_account_file: PathBuf::from(nonempty(lookup, "HIVE_DRIVE_SERVICE_ACCOUNT_FILE")?),
     })
 }
 
@@ -250,6 +258,7 @@ impl Config {
             media_s3: media_s3(lookup)?,
             apns: apns(lookup),
             fcm: fcm(lookup),
+            drive: drive(lookup),
             desktop,
             desktop_warning,
             desktop_control_origin: desktop_control_origin(lookup)?,
@@ -306,6 +315,7 @@ impl Config {
             media_s3: None,
             apns: None,
             fcm: None,
+            drive: None,
             desktop: None,
             desktop_warning: None,
             desktop_control_origin: None,

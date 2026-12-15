@@ -92,6 +92,9 @@ impl RelayData for FakeRelay {
     fn thread_references_blob<'a>(&'a self, root: &'a str, sha256: &'a str) -> BoxFuture<'a, Res<bool>> {
         Box::pin(async move { Ok(self.blob_refs.iter().any(|(r, s)| r == root && s == sha256)) })
     }
+    fn thread_references_drive_file<'a>(&'a self, root: &'a str, id: &'a str) -> BoxFuture<'a, Res<bool>> {
+        self.thread_references_blob(root, id)
+    }
     fn canvas_row<'a>(&'a self, _channel: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
         Box::pin(async move { Ok(self.canvas.as_ref().map(Value::to_string)) })
     }

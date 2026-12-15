@@ -3,6 +3,7 @@
 
 pub mod auth_routes;
 mod desktop_routes;
+mod drive_routes;
 pub mod guard;
 pub mod hosted_routes;
 mod jobs_routes;
@@ -31,6 +32,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/search", get(triage_routes::get_search))
         .route("/api/triage/proposals", post(triage_routes::post_proposals))
         .route("/api/triage/media", get(media_routes::get_media))
+        .route("/api/triage/drive", get(drive_routes::get_video))
+        .route("/api/triage/drive/poster", get(drive_routes::get_poster))
+        .route("/api/triage/drive/stream/{ticket}", get(drive_routes::get_stream))
         .route("/api/auth/device", get(auth_routes::get_device).post(auth_routes::post_device))
         .route("/api/auth/devices", get(auth_routes::get_devices).post(auth_routes::post_devices))
         .route(
@@ -78,7 +82,12 @@ fn open_path(path: &str) -> bool {
     // `/api/titles` authenticates itself. The outer gate only accepts an owner
     // signature, and an agent's own key would be refused before the handler
     // could check channel access.
-    path == "/api/version" || path == "/api/setup/status" || path == "/api/titles" || path.starts_with("/api/auth/")
+    // A Drive stream's ticket is its credential: players cannot sign requests.
+    path == "/api/version"
+        || path == "/api/setup/status"
+        || path == "/api/titles"
+        || path.starts_with("/api/auth/")
+        || path.starts_with(drive_routes::STREAM_PREFIX)
 }
 
 /// `HIVE_REQUIRE_AUTH`: every other route needs the owner or a paired device,

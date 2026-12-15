@@ -7,7 +7,7 @@ use sqlx::Row;
 
 use super::sql::{self, fill};
 use super::{MemberRow, RelayData, TriageRows};
-use crate::error::Res;
+use crate::error::{Error, Res};
 use crate::hex_id::{assert_hex64, assert_hex_pubkey, assert_uuid};
 
 /// Postgres-backed relay reader. Sessions are read-only, in UTC (so
@@ -304,6 +304,21 @@ impl RelayData for PgRelay {
             let sha = assert_hex64(sha256, "blob hash")?;
             let statement =
                 fill(sql::THREAD_REFERENCES_BLOB, &[("COMMUNITY", &self.community), ("ROOT", &root), ("SHA", &sha)]);
+            let sets = self.read(&[statement], false).await?;
+            let rows = text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())?;
+            Ok(rows.first().map(String::as_str) == Some("true"))
+        })
+    }
+
+    fn thread_references_drive_file<'a>(&'a self, root: &'a str, id: &'a str) -> BoxFuture<'a, Res<bool>> {
+        Box::pin(async move {
+            let root = assert_hex64(root, "root id")?;
+            // Goes into the SQL text, so hold it to Drive's id alphabet here too.
+            if id.len() < 20 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                return Err(Error::new("invalid Drive file id"));
+            }
+            let statement =
+                fill(sql::THREAD_REFERENCES_BLOB, &[("COMMUNITY", &self.community), ("ROOT", &root), ("SHA", id)]);
             let sets = self.read(&[statement], false).await?;
             let rows = text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())?;
             Ok(rows.first().map(String::as_str) == Some("true"))

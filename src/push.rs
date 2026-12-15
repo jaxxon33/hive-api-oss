@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{Error, Res};
+use crate::google::GoogleToken;
 use crate::jstime::{iso_ms, now_ms, parse_ms};
 use crate::state::AppState;
 use crate::state_file::{lock_for, read_json, write_json_atomic};
@@ -405,109 +406,21 @@ impl Apns {
     }
 }
 
-/// The parts of a Firebase service-account file we use.
-#[derive(Deserialize)]
-struct ServiceAccount {
-    project_id: String,
-    client_email: String,
-    private_key: String,
-    #[serde(default = "google_token_uri")]
-    token_uri: String,
-}
-
-fn google_token_uri() -> String {
-    "https://oauth2.googleapis.com/token".into()
-}
-
-/// Sends FCM v1 data messages with a cached OAuth access token, minted from
-/// the service account's RS256-signed assertion.
+/// Sends FCM v1 data messages as the service account.
 pub struct Fcm {
-    project_id: String,
-    client_email: String,
-    token_uri: String,
-    key: ring::signature::RsaKeyPair,
+    auth: GoogleToken,
     client: reqwest::Client,
-    token: tokio::sync::Mutex<Option<(i64, String)>>,
 }
 
 impl Fcm {
     /// Load the service account. Errors when the file is missing or its key
     /// is not a PKCS#8 RSA key.
     pub fn new(settings: FcmSettings) -> Res<Self> {
-        let path = &settings.service_account_file;
-        let raw = std::fs::read(path).map_err(|e| Error::new(format!("cannot read {}: {e}", path.display())))?;
-        let account: ServiceAccount =
-            serde_json::from_slice(&raw).map_err(|e| Error::new(format!("invalid FCM service account: {e}")))?;
-        let key = rsa_key_from_pem(&account.private_key)?;
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .build()
             .map_err(|e| Error::new(e.to_string()))?;
-        Ok(Self {
-            project_id: account.project_id,
-            client_email: account.client_email,
-            token_uri: account.token_uri,
-            key,
-            client,
-            token: tokio::sync::Mutex::new(None),
-        })
-    }
-
-    /// The signed JWT that is exchanged for an access token.
-    fn assertion(&self, now: i64) -> Res<String> {
-        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let header = b64.encode(json!({ "alg": "RS256", "typ": "JWT" }).to_string());
-        let claims = b64.encode(
-            json!({
-                "iss": self.client_email,
-                "scope": FCM_SCOPE,
-                "aud": self.token_uri,
-                "iat": now,
-                "exp": now + 3600,
-            })
-            .to_string(),
-        );
-        let input = format!("{header}.{claims}");
-        let mut signature = vec![0; self.key.public().modulus_len()];
-        self.key
-            .sign(
-                &ring::signature::RSA_PKCS1_SHA256,
-                &ring::rand::SystemRandom::new(),
-                input.as_bytes(),
-                &mut signature,
-            )
-            .map_err(|_| Error::new("could not sign the FCM assertion"))?;
-        Ok(format!("{input}.{}", b64.encode(signature)))
-    }
-
-    async fn access_token(&self) -> Result<String, SendError> {
-        let now = now_ms() / 1000;
-        let mut cached = self.token.lock().await;
-        if let Some((until, token)) = cached.as_ref() {
-            if now < *until {
-                return Ok(token.clone());
-            }
-        }
-        let assertion = self.assertion(now).map_err(|e| SendError::Other(e.to_string()))?;
-        // The assertion is URL-safe base64 and dots, so it needs no escaping.
-        let form = format!("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={assertion}");
-        let response = self
-            .client
-            .post(&self.token_uri)
-            .header("content-type", "application/x-www-form-urlencoded")
-            .body(form)
-            .send()
-            .await
-            .map_err(|e| SendError::Other(format!("FCM token: {e}")))?;
-        let status = response.status().as_u16();
-        let body: Value = response.json().await.unwrap_or_default();
-        let Some(token) = body.get("access_token").and_then(Value::as_str) else {
-            let reason = body.get("error").and_then(Value::as_str).unwrap_or_default();
-            return Err(SendError::Other(format!("FCM token: {status} {reason}")));
-        };
-        let life = body.get("expires_in").and_then(Value::as_i64).unwrap_or(3600);
-        *cached = Some((now + (life - 300).max(60), token.to_string()));
-        Ok(token.to_string())
+        Ok(Self { auth: GoogleToken::new(&settings.service_account_file, FCM_SCOPE)?, client })
     }
 
     /// Send one high-priority data message.
@@ -519,10 +432,11 @@ impl Fcm {
                 "android": { "priority": "high", "ttl": "86400s" },
             }
         });
+        let token = self.auth.get().await.map_err(|e| SendError::Other(e.to_string()))?;
         let response = self
             .client
-            .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", self.project_id))
-            .bearer_auth(self.access_token().await?)
+            .post(format!("https://fcm.googleapis.com/v1/projects/{}/messages:send", self.auth.project_id))
+            .bearer_auth(token)
             .json(&body)
             .send()
             .await
@@ -532,7 +446,7 @@ impl Fcm {
             return Ok(());
         }
         if status == 401 {
-            *self.token.lock().await = None;
+            self.auth.forget().await;
         }
         let error = response.json::<Value>().await.ok().and_then(|v| v.get("error").cloned()).unwrap_or_default();
         Err(fcm_error(status, &error))
@@ -555,17 +469,6 @@ fn fcm_error(status: u16, error: &Value) -> SendError {
     } else {
         SendError::Other(reason)
     }
-}
-
-/// Parse a PKCS#8 PEM RSA private key (the service account's `private_key`).
-fn rsa_key_from_pem(pem: &str) -> Res<ring::signature::RsaKeyPair> {
-    let body: String =
-        pem.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("-----")).collect::<Vec<_>>().concat();
-    let der = base64::engine::general_purpose::STANDARD
-        .decode(body)
-        .map_err(|_| Error::new("invalid FCM service account key: not base64"))?;
-    ring::signature::RsaKeyPair::from_pkcs8(&der)
-        .map_err(|e| Error::new(format!("invalid FCM service account key: {e}")))
 }
 
 /// The running service, shared through [`AppState`].
@@ -911,8 +814,8 @@ mod tests {
         });
         std::fs::write(&file, account.to_string()).expect("write");
         let fcm = Fcm::new(FcmSettings { service_account_file: file }).expect("fcm");
-        assert_eq!(fcm.token_uri, "https://oauth2.googleapis.com/token");
-        let jwt = fcm.assertion(1_000).expect("assertion");
+        assert_eq!(fcm.auth.token_uri, "https://oauth2.googleapis.com/token");
+        let jwt = fcm.auth.assertion(1_000).expect("assertion");
         let parts: Vec<&str> = jwt.split('.').collect();
         assert_eq!(parts.len(), 3);
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -924,7 +827,7 @@ mod tests {
         assert_eq!((claims["iat"].as_i64(), claims["exp"].as_i64()), (Some(1_000), Some(4_600)));
         let public = ring::signature::UnparsedPublicKey::new(
             &ring::signature::RSA_PKCS1_2048_8192_SHA256,
-            fcm.key.public().as_ref().to_vec(),
+            fcm.auth.key.public().as_ref().to_vec(),
         );
         public
             .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &b64.decode(parts[2]).expect("b64"))

@@ -414,3 +414,19 @@ it does not run triage classification per heartbeat or change the relay schema.
 Private channels require the owner's current membership. No sampler runs while
 there are no connected notification requests. Quiet clients renew their held
 request approximately every 25 seconds; provider telemetry keeps its own cadence.
+
+## Google Drive video (new in hive-api)
+
+Videos linked in a thread from Google Drive play inside the apps while staying
+private in Drive. Off unless `HIVE_DRIVE_SERVICE_ACCOUNT_FILE` names a Google
+service-account JSON whose project has the Drive API enabled. Share each video
+folder with that account's address as **Viewer**.
+
+- `GET /api/triage/drive?root=<thread root>&url=<Drive link>` returns
+  `{name, mimeType, size, stream}`. Same auth as thread media, and the file
+  must be linked from a live event of that thread.
+- `GET /api/triage/drive/poster` (same query) returns a preview picture.
+- `GET /api/triage/drive/stream/<ticket>` is the `stream` path above. It needs
+  no other credential, plays that one file for two to four hours and supports ranges.
+  Tickets live in memory, so a restart ends them. Video bytes are passed
+  through and never stored.

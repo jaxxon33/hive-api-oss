@@ -58,6 +58,10 @@ pub trait RelayData: Send + Sync {
     }
     /// Whether an event of thread `root` mentions blob `sha256` (both hex).
     fn thread_references_blob<'a>(&'a self, root: &'a str, sha256: &'a str) -> BoxFuture<'a, Res<bool>>;
+    /// Whether an event of thread `root` links Google Drive file `id`.
+    fn thread_references_drive_file<'a>(&'a self, _root: &'a str, _id: &'a str) -> BoxFuture<'a, Res<bool>> {
+        Box::pin(async { Ok(false) })
+    }
     /// The channel's canvas row (JSON `{readable, content, updatedAt}`);
     /// `None` when the channel does not exist or was deleted.
     fn canvas_row<'a>(&'a self, _channel_id: &'a str) -> BoxFuture<'a, Res<Option<String>>> {
