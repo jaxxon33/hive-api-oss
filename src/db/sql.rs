@@ -298,8 +298,8 @@ ORDER BY q.created_at ASC, q.id ASC
 
 /// Full-text search over kind-9 messages in channels the owner can read
 /// (open, or an active membership). `__QUERY__` is a quoted literal.
-/// `__ROOT_FILTER__` is `TRUE` or one thread predicate. Newest first (Paul,
-/// 2026-11-10: the latest thread is usually the one he wants), not by rank.
+/// `__ROOT_FILTER__` is `TRUE` or one thread predicate. Newest first
+/// (2026-11-10: the latest thread is usually the one wanted), not by rank.
 pub const SEARCH_MESSAGES: &str = r#"
 SELECT json_build_object(
   'eventId', encode(e.id, 'hex'),

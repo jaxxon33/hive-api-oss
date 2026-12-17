@@ -412,12 +412,12 @@ mod tests {
 
     #[test]
     fn prompt_keeps_first_and_last_four() {
-        let events: Vec<ThreadEvent> = (0..12).map(|i| event("Paul", &format!("message {i}"))).collect();
+        let events: Vec<ThreadEvent> = (0..12).map(|i| event("Owner", &format!("message {i}"))).collect();
         let prompt = thread_prompt("hive", &events);
-        assert!(prompt.starts_with("Channel: hive\n\nPaul: message 0"));
+        assert!(prompt.starts_with("Channel: hive\n\nOwner: message 0"));
         assert!(prompt.contains("message 3") && !prompt.contains("message 4\n"));
-        assert!(prompt.contains("message 8") && prompt.ends_with("Paul: message 11"));
-        assert!(thread_prompt("hive", &[event("Paul", "  \n ")]).is_empty());
+        assert!(prompt.contains("message 8") && prompt.ends_with("Owner: message 11"));
+        assert!(thread_prompt("hive", &[event("Owner", "  \n ")]).is_empty());
     }
 
     #[test]

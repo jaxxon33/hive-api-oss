@@ -746,7 +746,7 @@ pub async fn load_title_access(relay: &dyn RelayData, caller: &str, roots: &[Str
 mod tests {
     use super::*;
 
-    const PAUL: &str = "7777777777777777777777777777777777777777777777777777777777777777";
+    const OWNER: &str = "7777777777777777777777777777777777777777777777777777777777777777";
 
     #[test]
     fn dm_hash_matches_the_relay_sorted_raw_key_digest() {
@@ -754,8 +754,8 @@ mod tests {
         // same rule matched all 22 production DMs (2026-11-03).
         let want = "84916127caa2a60084d1b77d89c2a755fd1d3f3116b840f7324f96f221d1732f";
         let agent = "AA".repeat(32);
-        assert_eq!(dm_participant_hash(&[PAUL.to_string(), agent.clone()]).expect("hash"), want);
-        assert_eq!(dm_participant_hash(&[agent.clone(), PAUL.to_string(), agent]).expect("hash"), want);
+        assert_eq!(dm_participant_hash(&[OWNER.to_string(), agent.clone()]).expect("hash"), want);
+        assert_eq!(dm_participant_hash(&[agent.clone(), OWNER.to_string(), agent]).expect("hash"), want);
         assert!(dm_participant_hash(&["xyz".to_string()]).is_err());
     }
 
@@ -788,7 +788,7 @@ mod tests {
 
     #[test]
     fn dm_label_uses_peer_names_and_excludes_owner_any_case() {
-        let owner = ("a".repeat(64), "Paul".to_string());
+        let owner = ("a".repeat(64), "Owner".to_string());
         let luna = ("b".repeat(64), "Luna".to_string());
         assert_eq!(dm_label(&[owner.clone(), luna.clone()], &"A".repeat(64), "12345678"), "Luna");
         let fizz = ("c".repeat(64), "Fizz".to_string());
@@ -803,14 +803,14 @@ mod tests {
         let row = serde_json::json!({
             "rootId": "AB".repeat(32), "channelId": "11111111-1111-4111-8111-111111111111",
             "channelName": "dev", "channelType": "stream", "peers": null,
-            "rootAt": "2026-09-30T00:00:00+00:00", "rootPubkey": PAUL, "rootContent": "  hello\n world ",
+            "rootAt": "2026-09-30T00:00:00+00:00", "rootPubkey": OWNER, "rootContent": "  hello\n world ",
             "lastId": "cd".repeat(32), "lastAt": "2026-09-30T00:10:00+00:00", "lastPubkey": "aa".repeat(32),
             "lastContent": "Done.\n\nStatus: done", "ownerLastAt": "2026-09-30T00:05:00+00:00",
             "mentionLastId": "cd".repeat(32), "mentionLastAt": "2026-09-30T00:10:00+00:00",
             "mentionTail": "Done.\n\nStatus: done", "askId": null, "askAt": null, "askTail": null,
             "assignees": ["AA".repeat(32), "nope"], "assigneeDoneAt": null, "count": 3
         });
-        let facts = facts_from_rows(&[row.to_string()], &Labels::new(), PAUL);
+        let facts = facts_from_rows(&[row.to_string()], &Labels::new(), OWNER);
         assert_eq!(facts.len(), 1);
         let f = &facts[0];
         assert_eq!(f.root_id, "ab".repeat(32));
@@ -826,14 +826,14 @@ mod tests {
     fn dm_threads_are_named_after_their_peers() {
         let row = serde_json::json!({
             "rootId": "01".repeat(32), "channelId": "22222222-2222-4222-8222-222222222222",
-            "channelName": "DM", "channelType": "dm", "peers": [PAUL, "bb".repeat(32)],
-            "rootAt": "2026-09-30T00:00:00+00:00", "rootPubkey": PAUL, "rootContent": "x",
-            "lastId": "02".repeat(32), "lastAt": "2026-09-30T00:00:00+00:00", "lastPubkey": PAUL,
+            "channelName": "DM", "channelType": "dm", "peers": [OWNER, "bb".repeat(32)],
+            "rootAt": "2026-09-30T00:00:00+00:00", "rootPubkey": OWNER, "rootContent": "x",
+            "lastId": "02".repeat(32), "lastAt": "2026-09-30T00:00:00+00:00", "lastPubkey": OWNER,
             "lastContent": "x", "count": 1
         });
         let mut labels = Labels::new();
         labels.insert("bb".repeat(32), "Luna".into());
-        let facts = facts_from_rows(&[row.to_string()], &labels, PAUL);
+        let facts = facts_from_rows(&[row.to_string()], &labels, OWNER);
         assert_eq!(facts[0].channel_name, "Luna");
     }
 }

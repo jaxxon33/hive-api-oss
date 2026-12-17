@@ -10,7 +10,7 @@ const REV: &str = "2222222222222222222222222222222222222222222222222222222222222
 fn row(id: &str, trigger: Value, steps: Value, last_run: Value) -> Value {
     json!({
         "id": id, "name": "Morning check", "ownerPubkey": "AB".repeat(32),
-        "channelId": "72b2fcb1-94d6-469b-8915-395255b50b4a", "channelName": "ops",
+        "channelId": "33333333-3333-4333-8333-333333333333", "channelName": "ops",
         "definition": {"name": "Morning check", "enabled": true, "trigger": trigger, "steps": steps,
                        "description": "hive-routine tz=Australia/Melbourne"},
         "enabled": true, "createdAt": "2026-11-21 04:48:09.309957+00",

@@ -644,7 +644,7 @@ mod tests {
         recorder.1.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(try_claim(&setup, &alice, &code).await.is_err());
         recorder.1.store(false, std::sync::atomic::Ordering::SeqCst);
-        // Sol's reproduction: the same code for a different key must fail.
+        // Reproduction: the same code for a different key must fail.
         let refused = try_claim(&setup, &bob, &code).await.unwrap_err();
         assert!(refused.0.contains("another key"), "{refused}");
         // So must a fresh code made on the server, and an expired one.
