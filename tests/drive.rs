@@ -15,7 +15,7 @@ use hive_api::drive::{Drive, DriveSettings};
 use hive_api::routes::router;
 use serde_json::json;
 
-const VIDEO: &str = "1uMK541HFryV_Tvm5exBWLw-4B06vMicx";
+const VIDEO: &str = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
 const PICTURE: &str = "1PictureAAAAAAAAAAAAAAAAAAAAAAAAA";
 const UNSHARED: &str = "1UnsharedAAAAAAAAAAAAAAAAAAAAAAAA";
 const BYTES: &[u8] = b"0123456789";

@@ -41,7 +41,7 @@ pub struct DriveVideo {
     pub id: String,
     /// File name.
     pub name: String,
-    /// `video/*`.
+    /// `video/*`, as the player is told.
     pub mime_type: String,
     /// Size in bytes, when Drive reports it.
     pub size: Option<u64>,
@@ -80,6 +80,16 @@ pub fn file_id(url: &str) -> Option<String> {
     let valid =
         (20..=100).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     valid.then_some(id)
+}
+
+/// The type a player is given for a Drive file, or `None` when it is not a
+/// video. Drive labels some MP4 uploads `application/mp4`.
+pub fn player_type(mime_type: &str) -> Option<String> {
+    match mime_type {
+        "application/mp4" => Some("video/mp4".to_string()),
+        other if other.starts_with("video/") => Some(other.to_string()),
+        _ => None,
+    }
 }
 
 /// A single `bytes=a-b` range, the only form players send. Others are dropped
@@ -142,8 +152,8 @@ impl Drive {
         }
         let body: Value = response.json().await.map_err(|_| Error::new("Drive sent an unreadable answer"))?;
         let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_string);
-        let mime_type = text("mimeType").unwrap_or_default();
-        if !mime_type.starts_with("video/") || body.get("trashed").and_then(Value::as_bool) == Some(true) {
+        let Some(mime_type) = text("mimeType").as_deref().and_then(player_type) else { return Ok(None) };
+        if body.get("trashed").and_then(Value::as_bool) == Some(true) {
             return Ok(None);
         }
         Ok(Some(DriveVideo {
@@ -218,7 +228,16 @@ impl Drive {
 mod tests {
     use super::*;
 
-    const ID: &str = "1uMK541HFryV_Tvm5exBWLw-4B06vMicx";
+    const ID: &str = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+
+    #[test]
+    fn plays_videos_and_mp4s_labelled_as_applications() {
+        assert_eq!(player_type("video/mp4").as_deref(), Some("video/mp4"));
+        assert_eq!(player_type("video/quicktime").as_deref(), Some("video/quicktime"));
+        assert_eq!(player_type("application/mp4").as_deref(), Some("video/mp4"));
+        assert_eq!(player_type("application/pdf"), None);
+        assert_eq!(player_type("image/png"), None);
+    }
 
     #[test]
     fn reads_the_id_from_drive_file_links_only() {
@@ -236,7 +255,7 @@ mod tests {
             format!("https://drive.google.com.evil.example/file/d/{ID}/view"),
             format!("https://drive.google.com/drive/folders/{ID}"),
             "https://drive.google.com/file/d/short/view".to_string(),
-            "https://drive.google.com/file/d/1uMK541HFryV_Tvm5exB'OR'1'='1/view".to_string(),
+            "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrB'OR'1'='1/view".to_string(),
         ] {
             assert_eq!(file_id(&link), None, "{link}");
         }
