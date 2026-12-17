@@ -770,7 +770,17 @@ async fn a_resume_timeout_is_unknown_and_reset_is_not_retried() {
 
 #[tokio::test]
 async fn a_slow_capture_counts_toward_the_frame_age() {
-    let (h, fake) = setup();
+    let fake = Fake::new();
+    let mut tune = tuning();
+    // The 400ms hold has to finish inside the capture timeout. The shared
+    // 300ms timeout leaves too little room once the runner is busy.
+    tune.frame_timeout = Duration::from_secs(5);
+    let service = DesktopService::new(
+        Arc::new(Endpoint(fake.clone(), Role::Observe)),
+        Arc::new(Endpoint(fake.clone(), Role::Control)),
+        tune,
+    );
+    let h = harness_with_desktop(service);
     fake.view_gate.send_replace(false);
     let app = h.app.clone();
     let auth = owner_auth(&h, "/api/desktop/frame", "GET", None);
