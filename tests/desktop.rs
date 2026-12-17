@@ -770,12 +770,24 @@ async fn a_resume_timeout_is_unknown_and_reset_is_not_retried() {
 
 #[tokio::test]
 async fn a_slow_capture_counts_toward_the_frame_age() {
-    let (h, fake) = setup();
+    let fake = Fake::new();
+    let mut tune = tuning();
+    // The 400ms hold has to finish inside the capture timeout. The shared
+    // 300ms timeout leaves too little room once the runner is busy.
+    tune.frame_timeout = Duration::from_secs(5);
+    let service = DesktopService::new(
+        Arc::new(Endpoint(fake.clone(), Role::Observe)),
+        Arc::new(Endpoint(fake.clone(), Role::Control)),
+        tune,
+    );
+    let h = harness_with_desktop(service);
     fake.view_gate.send_replace(false);
     let app = h.app.clone();
     let auth = owner_auth(&h, "/api/desktop/frame", "GET", None);
     let pending = tokio::spawn(async move { get(&app, "/api/desktop/frame", &[("authorization", &auth)]).await });
-    // Capture and encoding take time on the daemon; the picture is that old when it arrives.
+    // Age starts when the capture is sent. Wait for that, then hold the reply,
+    // so a busy runner cannot spend the wait before the clock starts.
+    eventually("capture started", || fake.count("view_frame") >= 1).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     fake.view_gate.send_replace(true);
     let reply = pending.await.expect("join");
@@ -801,7 +813,17 @@ async fn an_unproven_capture_cleanup_is_a_204_that_says_so_and_drops_the_old_pic
 
 #[tokio::test]
 async fn an_observed_new_generation_never_brings_back_the_old_picture() {
-    let (h, fake) = setup();
+    let fake = Fake::new();
+    let mut tune = tuning();
+    // Keep the rate-limit window longer than this test. A busy runner used to
+    // expire it, start a new capture, and fail on that JPEG.
+    tune.min_frame_interval = Duration::from_secs(30);
+    let service = DesktopService::new(
+        Arc::new(Endpoint(fake.clone(), Role::Observe)),
+        Arc::new(Endpoint(fake.clone(), Role::Control)),
+        tune,
+    );
+    let h = harness_with_desktop(service);
     let frame = owner_get(&h, "/api/desktop/frame").await;
     assert_eq!(frame.status, StatusCode::OK);
     assert_eq!(header(&frame, "x-desktop-gen"), "5");
@@ -810,11 +832,10 @@ async fn an_observed_new_generation_never_brings_back_the_old_picture() {
         d.state = "stopped";
         d.gen += 1;
     });
-    tokio::time::sleep(Duration::from_millis(60)).await;
     let state = owner_get(&h, "/api/desktop").await;
     assert_eq!(state.json()["gen"], json!(6));
     assert_eq!(state.json()["frame_age_ms"], Value::Null);
-    // Still inside min_frame_interval, so the rate-limit fallback answers.
+    // Inside the rate-limit window, so the fallback answers with no picture.
     let next = owner_get(&h, "/api/desktop/frame").await;
     assert!(!next.bytes.starts_with(&[0xFF, 0xD8]), "the old generation's picture came back");
     assert_eq!(fake.count("view_frame"), 1);
