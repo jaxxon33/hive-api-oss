@@ -18,6 +18,8 @@ pub struct AppState {
     pub usage: Arc<UsageService>,
     /// Relay media bucket reader, when configured.
     pub media: Option<Arc<dyn MediaStore>>,
+    /// Google Drive video, when configured.
+    pub drive: Option<Arc<crate::drive::Drive>>,
     /// Shared lightweight change sampler.
     pub changes: Arc<crate::changes::ChangeService>,
     /// Saved thread titles and the titling queue.
@@ -48,6 +50,7 @@ impl AppState {
             relay,
             usage: Arc::new(UsageService::new()),
             media: None,
+            drive: None,
             changes: Arc::new(crate::changes::ChangeService::default()),
             titles: Arc::new(crate::titles::TitleService::default()),
             push: Arc::new(crate::push::PushService::default()),

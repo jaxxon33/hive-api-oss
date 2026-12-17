@@ -83,6 +83,12 @@ async fn main() -> anyhow::Result<()> {
     if let Some(media) = media {
         state = state.with_media(Arc::new(media));
     }
+    if let Some(settings) = &state.config.drive {
+        match hive_api::drive::Drive::new(settings) {
+            Ok(drive) => state.drive = Some(Arc::new(drive)),
+            Err(error) => tracing::warn!(%error, "Drive video off"),
+        }
+    }
     state.agentd = hive_api::routes::hosted_routes::AgentdClient::from_env().map_err(anyhow::Error::msg)?;
     if state.agentd.is_some() {
         tracing::info!("agent hosting enabled");

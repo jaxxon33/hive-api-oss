@@ -747,6 +747,8 @@ async fn unanswered_root_is_visible_readable_and_live_before_any_reply() {
         0,
     );
     let referenced = relay.thread_references_blob(&root, &hash).await.unwrap();
+    assert!(!relay.thread_references_drive_file(&root, "1AbCdEfGhIjKlMnOpQrStUvWxYz012345").await.unwrap());
+    assert!(relay.thread_references_drive_file(&root, "1AbCdEfGhIjKlMnOpQr'--").await.is_err());
     sqlx::query("INSERT INTO reactions (community_id,event_id,event_created_at,pubkey,emoji,created_at) VALUES ($1,decode($2,'hex'),$3,decode($4,'hex'),'💬',now())")
         .bind(seed.community).bind(&root).bind(at(created)).bind(AGENT).execute(&pool).await.unwrap();
     let working = relay.working_rows().await.unwrap();
