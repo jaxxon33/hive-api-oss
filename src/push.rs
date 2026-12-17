@@ -736,7 +736,7 @@ mod tests {
             status,
             warm: false,
             last_label: "Sol".into(),
-            root_label: "Paul".into(),
+            root_label: "Owner".into(),
             assignee_labels: Vec::new(),
             priority: ChannelPriority::Normal,
             settled_at: None,

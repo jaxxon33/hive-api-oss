@@ -1084,7 +1084,7 @@ async fn owner_approves_and_revokes_a_tv_posting_key() {
         let reply = owner_post(&h, &json!({"action": "approve-poster", "pubkey": bad})).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.error());
     }
-    let approved = owner_post(&h, &json!({"action": "approve-poster", "pubkey": tv, "label": "Paul (TV)"})).await;
+    let approved = owner_post(&h, &json!({"action": "approve-poster", "pubkey": tv, "label": "Owner (TV)"})).await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.error());
     assert_eq!(approved.json()["approved"], true);
     let config = get(&h.app, "/api/chat/config", &[]).await;
@@ -1092,7 +1092,7 @@ async fn owner_approves_and_revokes_a_tv_posting_key() {
     let list_uri = "/api/auth/devices";
     let list = get(&h.app, list_uri, &[("authorization", &nostr_header(&h.owner, list_uri, "GET", None))]).await;
     assert_eq!(list.json()["posters"][0]["pubkey"], tv);
-    assert_eq!(list.json()["posters"][0]["label"], "Paul (TV)");
+    assert_eq!(list.json()["posters"][0]["label"], "Owner (TV)");
     // The alias is never an owner credential.
     let tv_keys = nostr::Keys::generate();
     let as_tv = get(&h.app, list_uri, &[("authorization", &nostr_header(&tv_keys, list_uri, "GET", None))]).await;
@@ -1134,7 +1134,7 @@ async fn require_auth_refuses_anonymous_reads_and_writes() {
         let reply = get(&h.app, uri, &[]).await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{uri}: {}", reply.error());
     }
-    // Sol's reproduction: an anonymous snooze with only the CSRF header.
+    // Reproduction: an anonymous snooze with only the CSRF header.
     let snooze = json!({"action": "snooze", "rootIds": [id(1)]});
     let reply = post(&h.app, "/api/triage", &CSRF, &snooze).await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{}", reply.error());

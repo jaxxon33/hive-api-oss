@@ -797,7 +797,7 @@ async fn an_unproven_capture_cleanup_is_a_204_that_says_so_and_drops_the_old_pic
     assert_eq!(owner_get(&h, "/api/desktop").await.json()["frame_age_ms"], Value::Null);
 }
 
-// Regressions from Sol's PR #12 review (sol/RESEARCH/HIVE_API_PR12_REVIEW_7744154_2026_10_16.md).
+// Regressions from the PR #12 review.
 
 #[tokio::test]
 async fn an_observed_new_generation_never_brings_back_the_old_picture() {
@@ -883,7 +883,7 @@ async fn a_shared_earlier_capture_keeps_its_age() {
     assert!(age >= 200, "an earlier shared capture was relabeled fresh: {age} ms");
 }
 
-// Sol's d93beef follow-up: a read's start order is not when its epoch was observed.
+// Follow-up to d93beef: a read's start order is not when its epoch was observed.
 struct HeldStatus {
     fake: Arc<Fake>,
     status_gate: watch::Sender<bool>,
@@ -948,7 +948,7 @@ async fn an_old_reply_started_after_the_adopting_read_still_cannot_replace_its_e
     assert_eq!(after.json()["epoch"], json!("new-epoch"));
 }
 
-// Sol's watch-role review (2026-10-16): with the watch key, Resume is refused
+// Watch-role review (2026-10-16): with the watch key, Resume is refused
 // before anything reaches the daemon.
 
 #[tokio::test]

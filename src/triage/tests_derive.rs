@@ -9,7 +9,7 @@ use super::model::*;
 use super::store::{apply_triage_action, parse_triage_store, SettleInput, TriageAction};
 use crate::jstime::iso_ms;
 
-const PAUL: &str = "7777777777777777777777777777777777777777777777777777777777777777";
+const OWNER: &str = "7777777777777777777777777777777777777777777777777777777777777777";
 const AGENT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CH1: &str = "11111111-1111-4111-8111-111111111111";
 const CH2: &str = "22222222-2222-4222-8222-222222222222";
@@ -43,7 +43,7 @@ fn facts() -> ThreadFacts {
         channel_type: "stream".into(),
         root_at: t(0),
         root_snippet: "root".into(),
-        root_pubkey: PAUL.into(),
+        root_pubkey: OWNER.into(),
         last_id: id(3),
         last_at: t(10),
         last_pubkey: AGENT.into(),
@@ -83,8 +83,13 @@ fn a_mention_after_the_owners_last_post_needs_them() {
 
 #[test]
 fn the_owner_posting_after_the_mention_hands_the_thread_back() {
-    let f =
-        ThreadFacts { owner_last_at: Some(t(11)), last_id: id(4), last_at: t(11), last_pubkey: PAUL.into(), ..facts() };
+    let f = ThreadFacts {
+        owner_last_at: Some(t(11)),
+        last_id: id(4),
+        last_at: t(11),
+        last_pubkey: OWNER.into(),
+        ..facts()
+    };
     assert_eq!(status(&f, None, None, now()).status, TriageStatus::InFlight);
 }
 
@@ -119,8 +124,13 @@ fn a_new_mention_after_the_bookmark_reopens_and_the_owner_posting_after_it_is_in
         ..facts()
     };
     assert_eq!(status(&reopened, Some(&settle), None, now()).status, TriageStatus::NeedsYou);
-    let owner_posted =
-        ThreadFacts { owner_last_at: Some(t(41)), last_id: id(7), last_at: t(41), last_pubkey: PAUL.into(), ..facts() };
+    let owner_posted = ThreadFacts {
+        owner_last_at: Some(t(41)),
+        last_id: id(7),
+        last_at: t(41),
+        last_pubkey: OWNER.into(),
+        ..facts()
+    };
     assert_eq!(status(&owner_posted, Some(&settle), None, now()).status, TriageStatus::InFlight);
 }
 
@@ -227,7 +237,7 @@ fn assigned() -> ThreadFacts {
         owner_last_at: Some(u(0)),
         last_id: id(2),
         last_at: u(0),
-        last_pubkey: PAUL.into(),
+        last_pubkey: OWNER.into(),
         mention_last_id: None,
         mention_last_at: None,
         assignees: vec![AGENT.into()],
