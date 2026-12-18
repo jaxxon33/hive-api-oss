@@ -13,6 +13,7 @@ use crate::config::Config;
 use crate::error::Res;
 use crate::hex_id::is_hex64;
 use crate::jstime::iso_ms;
+use crate::triage::cards::{annotate_thread, ParsedChoices, ThreadItem};
 use crate::triage::derive::build_triage;
 use crate::triage::model::{AskKind, EmptyChannel, OpenAsk, ReportKind, ThreadFacts, TriagePayload};
 use crate::triage::store::{js_string, ThreadVersion};
@@ -314,6 +315,9 @@ pub struct ThreadEvent {
     /// there are none, so image-free threads match buzz-ui exactly).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// Parsed `Choices:` questions on this event, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<ParsedChoices>,
 }
 
 /// Image URLs from raw `imeta` tags: entries `url <URL>` whose `m` entry is an
@@ -361,6 +365,8 @@ pub struct ThreadRead {
     /// Omitted when false so older clients keep the previous JSON shape.
     #[serde(skip_serializing_if = "is_false")]
     pub anchored: bool,
+    /// Events grouped into standalone messages and agent progress cards.
+    pub items: Vec<ThreadItem>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -430,10 +436,12 @@ pub async fn load_thread_events(
             mentions_owner: row.get("mentionsOwner").and_then(Value::as_bool) == Some(true),
             clipped: row.get("clipped").and_then(Value::as_bool) == Some(true),
             images: imeta_images(row.get("imeta")),
+            choices: None,
         });
     }
     let truncated = total > events.len() as i64 || events.iter().any(|event| event.clipped);
-    Ok(ThreadRead { owner_pubkey: config.owner_pubkey.clone(), events, total, truncated, anchored })
+    let items = annotate_thread(&mut events, &config.owner_pubkey);
+    Ok(ThreadRead { owner_pubkey: config.owner_pubkey.clone(), events, total, truncated, anchored, items })
 }
 
 /// Messages matching `query` in channels the owner can read.

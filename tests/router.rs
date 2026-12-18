@@ -339,6 +339,10 @@ async fn thread_endpoint_returns_events_total_and_truncated() {
             ],
             "total": 2,
             "truncated": false,
+            "items": [
+                {"kind": "message", "eventId": id(1)},
+                {"kind": "message", "eventId": id(1001)},
+            ],
         }),
     );
 }
@@ -1211,4 +1215,78 @@ async fn setup_status_on_a_configured_owner_says_so() {
 #[tokio::test]
 async fn without_require_auth_reads_stay_open_for_the_private_deployment() {
     assert_eq!(get(&h().app, "/api/triage", &[]).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn thread_endpoint_parses_progress_cards_choices_approvals_and_routines() {
+    let agent_hex = "aa".repeat(32);
+    let ask_id = id(5001);
+    let choice_id = id(5002);
+    let routine_req_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let expected_uuid = "01234567-89ab-8def-8123-456789abcdef";
+    let h = harness_with(|owner_hex| FakeRelay {
+        profiles: vec![(agent_hex.clone(), r#"{"display_name":"Fizz"}"#.to_string())],
+        events: vec![
+            json!({
+                "id": ask_id,
+                "pubkey": owner_hex,
+                "createdAt": "2026-10-02T00:00:00+00:00",
+                "content": "@Fizz set up the nightly check",
+                "mentionsOwner": false,
+                "clipped": false,
+                "total": 4
+            }),
+            json!({
+                "id": choice_id,
+                "pubkey": agent_hex,
+                "replyTo": ask_id,
+                "createdAt": "2026-10-02T00:05:00+00:00",
+                "content": "Which region?\nChoices: Sydney / Tokyo\nStatus: question",
+                "mentionsOwner": true,
+                "clipped": false,
+                "total": 4
+            }),
+            json!({
+                "id": id(5003),
+                "pubkey": owner_hex,
+                "replyTo": choice_id,
+                "createdAt": "2026-10-02T00:06:00+00:00",
+                "content": "@Fizz Sydney",
+                "mentionsOwner": false,
+                "clipped": false,
+                "total": 4
+            }),
+            json!({
+                "id": routine_req_id,
+                "pubkey": agent_hex,
+                "replyTo": id(5003),
+                "createdAt": "2026-10-02T00:07:00+00:00",
+                "content": format!(
+                    "Ready.\nRoutine: Nightly check\nEvery: hive-routine v1 repeat=daily tz=Australia/Melbourne at=07:00 agent={agent_hex}\nTask: check Sydney status\nApprove: create routine \"Nightly check\"\nStatus: review"
+                ),
+                "mentionsOwner": true,
+                "clipped": false,
+                "total": 4
+            }),
+        ],
+        ..Default::default()
+    });
+    let reply = get(&h.app, &format!("/api/triage/thread?root={ask_id}"), &[]).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let body = reply.json();
+    assert_eq!(body["events"][1]["choices"]["answered"], json!(true));
+    assert_eq!(
+        body["events"][1]["choices"]["questions"],
+        json!([{"prompt": "Which region?", "options": ["Sydney", "Tokyo"], "multiple": false}])
+    );
+    assert_eq!(body["items"].as_array().unwrap().len(), 4);
+    assert_eq!(body["items"][1]["kind"], json!("card"));
+    assert_eq!(body["items"][1]["card"]["state"], json!("question"));
+    assert_eq!(body["items"][3]["kind"], json!("card"));
+    assert_eq!(body["items"][3]["card"]["state"], json!("review"));
+    assert_eq!(body["items"][3]["card"]["approval"]["action"], json!("create routine \"Nightly check\""));
+    assert_eq!(body["items"][3]["card"]["approval"]["superseded"], json!(false));
+    assert_eq!(body["items"][3]["card"]["approval"]["routine"]["routineId"], json!(expected_uuid));
+    assert_eq!(body["items"][3]["card"]["approval"]["routine"]["problem"], json!(null));
+    assert_eq!(body["items"][3]["card"]["approval"]["routine"]["created"], json!(false));
 }
