@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A thread's derived status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TriageStatus {
     /// Needs the owner.
@@ -31,7 +32,7 @@ impl TriageStatus {
 }
 
 /// Per-channel priority override.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ChannelPriority {
     /// Sorted first.
@@ -71,7 +72,7 @@ pub enum SnoozePreset {
 }
 
 /// What an agent's report asks of the owner (from its closing `Status:` line).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ReportKind {
     /// Finished.
@@ -83,7 +84,7 @@ pub enum ReportKind {
 }
 
 /// The kinds of report that remain open asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AskKind {
     /// A question.
@@ -102,7 +103,7 @@ impl From<AskKind> for ReportKind {
 }
 
 /// Latest question/review mention after the owner's last post.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OpenAsk {
     /// Event id.
     pub id: String,
@@ -202,7 +203,7 @@ pub struct SeedMark {
 }
 
 /// A suggestion verdict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ProposalVerdict {
     /// Suggest settling.
@@ -214,7 +215,7 @@ pub enum ProposalVerdict {
 }
 
 /// A beekeeper suggestion for one thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposalMark {
     /// New for every suggestion.
@@ -339,7 +340,7 @@ pub struct ThreadStatus {
 }
 
 /// The follow-up clock.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Waiting {
     /// The owner's last post.
     pub since: String,
@@ -352,7 +353,7 @@ pub struct Waiting {
 }
 
 /// Where a waiting clock came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitingSource {
     /// An estimate.
@@ -362,7 +363,7 @@ pub enum WaitingSource {
 }
 
 /// A suggestion as sent to clients: the mark plus `stale`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ThreadProposal {
     /// The mark's fields.
     #[serde(flatten)]
@@ -376,7 +377,7 @@ pub struct ThreadProposal {
 }
 
 /// One thread in the payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TriageThread {
     /// Root event id.
@@ -447,7 +448,7 @@ pub struct TriageThread {
 }
 
 /// Thread counts per status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default, JsonSchema)]
 pub struct StatusCounts {
     /// Needs the owner.
     pub needs_you: i64,
@@ -472,7 +473,7 @@ impl StatusCounts {
 }
 
 /// One channel (project) in the payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TriageChannel {
     /// Channel id.
@@ -505,7 +506,7 @@ pub struct EmptyChannel {
 }
 
 /// A seed in the payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TriageSeed {
     /// The idea.
@@ -521,7 +522,7 @@ pub struct TriageSeed {
 }
 
 /// Needs-you threads split by what they ask, plus the hive's other signals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TriageCounts {
     /// Questions and reviews.
@@ -541,7 +542,7 @@ pub struct TriageCounts {
 }
 
 /// The full `/api/triage` body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TriagePayload {
     /// Store revision.

@@ -1,0 +1,1235 @@
+{
+  "components": {
+    "schemas": {
+      "AgentQuota": {
+        "description": "One agent's pool reading.",
+        "properties": {
+          "blocked": {
+            "description": "The pool cannot take work until `resetsAt`.",
+            "type": "boolean"
+          },
+          "free": {
+            "description": "A local model with no quota.",
+            "type": "boolean"
+          },
+          "left": {
+            "description": "Percent of the pool left (0–100); `null` when unknown.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "pool": {
+            "description": "Pool id.",
+            "type": "string"
+          },
+          "poolTitle": {
+            "description": "Pool title.",
+            "type": "string"
+          },
+          "pubkey": {
+            "description": "Agent pubkey (lowercase hex).",
+            "type": "string"
+          },
+          "resetsAt": {
+            "description": "When a blocked pool frees up, or when the window `left` reads resets.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "small": {
+            "description": "A very small pool whose percentages overstate real headroom.",
+            "type": "boolean"
+          },
+          "windowSeconds": {
+            "description": "Length of the window `left` reads, so apps can draw a pace tick\n(how far through the window we are) that moves between fetches.\n`null` when blocked or when the window has no length or reset time.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pubkey",
+          "pool",
+          "poolTitle",
+          "free",
+          "left",
+          "blocked",
+          "resetsAt",
+          "windowSeconds",
+          "small"
+        ],
+        "type": "object"
+      },
+      "AgentTiles": {
+        "description": "The `/api/agent-tiles` body.",
+        "properties": {
+          "agents": {
+            "description": "Agents with a known pool.",
+            "items": {
+              "$ref": "#/components/schemas/AgentQuota"
+            },
+            "type": "array"
+          },
+          "uses": {
+            "additionalProperties": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Owner messages in the last 30 days that p-tag each pubkey.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "agents",
+          "uses"
+        ],
+        "type": "object"
+      },
+      "ApprovalDecision": {
+        "description": "Owner's recorded approval decision for a review card.",
+        "enum": [
+          "approved",
+          "denied"
+        ],
+        "type": "string"
+      },
+      "AskKind": {
+        "description": "The kinds of report that remain open asks.",
+        "enum": [
+          "question",
+          "review"
+        ],
+        "type": "string"
+      },
+      "ChannelPriority": {
+        "description": "Per-channel priority override.",
+        "enum": [
+          "high",
+          "normal",
+          "low"
+        ],
+        "type": "string"
+      },
+      "ChoiceQuestion": {
+        "description": "One multiple-choice question parsed from a `Choices:` line.",
+        "properties": {
+          "multiple": {
+            "description": "True for `Choices (all that apply):`.",
+            "type": "boolean"
+          },
+          "options": {
+            "description": "Deduplicated options in order (2..=12).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "prompt": {
+            "description": "Nearest non-empty non-`Choices:` line above, cleaned of Markdown markers.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "prompt",
+          "options",
+          "multiple"
+        ],
+        "type": "object"
+      },
+      "OpenAsk": {
+        "description": "Latest question/review mention after the owner's last post.",
+        "properties": {
+          "at": {
+            "description": "Event time (ISO).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Event id.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AskKind",
+            "description": "Question or review."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ParsedApproval": {
+        "description": "Parsed `Approve:` action and state on a progress card.",
+        "properties": {
+          "action": {
+            "description": "Action text from the last `Approve:` line.",
+            "type": "string"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalDecision"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner's recorded decision replying to this exact request, if any."
+          },
+          "routine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParsedRoutineProposal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Routine proposal when the reply also carries matching `Routine:`/`Every:`/`Task:` lines."
+          },
+          "superseded": {
+            "description": "True when the same agent has a newer approval request card in this thread.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "decision",
+          "superseded"
+        ],
+        "type": "object"
+      },
+      "ParsedChoices": {
+        "description": "Parsed `Choices:` questions attached to a thread message.",
+        "properties": {
+          "answered": {
+            "description": "True when the owner already replied to this event with an option or numbered answer.",
+            "type": "boolean"
+          },
+          "questions": {
+            "description": "Questions in order (1..=10).",
+            "items": {
+              "$ref": "#/components/schemas/ChoiceQuestion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "questions",
+          "answered"
+        ],
+        "type": "object"
+      },
+      "ParsedProgressCard": {
+        "description": "Grouped replies for one agent task in a thread.",
+        "properties": {
+          "agent": {
+            "description": "Agent display label.",
+            "type": "string"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParsedApproval"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Parsed `Approve:` metadata when the latest reply has an `Approve:` line."
+          },
+          "replyIds": {
+            "description": "Event ids from `events`, oldest first; never empty.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProgressState",
+            "description": "Derived card state from the closing `Status:` line (or `inProgress`)."
+          }
+        },
+        "required": [
+          "agent",
+          "replyIds",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ParsedRoutineProposal": {
+        "description": "Parsed routine creation proposal inside an approval card.",
+        "properties": {
+          "agentPubkey": {
+            "description": "Lowercase 64-hex agent pubkey from `agent=<hex>`.",
+            "type": "string"
+          },
+          "created": {
+            "description": "True when an owner `Approved:` reply to this request carries the ` — routine <id>` receipt.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Routine display name (<= 100 chars).",
+            "type": "string"
+          },
+          "problem": {
+            "description": "Validation error explaining why Hive refuses to create this routine, or `None` when allowed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "routineId": {
+            "description": "Deterministic UUIDv8 derived from the request event id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/RoutineSchedule",
+            "description": "Parsed local schedule."
+          },
+          "task": {
+            "description": "Single-line task prompt.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "agentPubkey",
+          "task",
+          "routineId",
+          "problem",
+          "created"
+        ],
+        "type": "object"
+      },
+      "ProgressState": {
+        "description": "State of an agent progress card in a thread.",
+        "enum": [
+          "inProgress",
+          "question",
+          "review",
+          "done"
+        ],
+        "type": "string"
+      },
+      "ProposalVerdict": {
+        "description": "A suggestion verdict.",
+        "enum": [
+          "settle",
+          "keep",
+          "uncertain"
+        ],
+        "type": "string"
+      },
+      "RepeatKind": {
+        "description": "Schedule cadence for a Hive routine.",
+        "enum": [
+          "daily",
+          "days",
+          "hours"
+        ],
+        "type": "string"
+      },
+      "ReportKind": {
+        "description": "What an agent's report asks of the owner (from its closing `Status:` line).",
+        "enum": [
+          "done",
+          "question",
+          "review"
+        ],
+        "type": "string"
+      },
+      "RoutineSchedule": {
+        "description": "Parsed schedule from an `Every: hive-routine v1 ...` line.",
+        "properties": {
+          "days": {
+            "description": "Selected weekdays (0 = Sunday .. 6 = Saturday), sorted and unique.",
+            "items": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "everyHours": {
+            "description": "Interval in hours (1..=24) when `repeat == Hours`.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hour": {
+            "description": "Local hour (0..24).",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minute": {
+            "description": "Local minute (0..60).",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repeat": {
+            "$ref": "#/components/schemas/RepeatKind",
+            "description": "Cadence kind."
+          },
+          "timeZone": {
+            "description": "IANA time zone name (e.g. `Australia/Melbourne`, `UTC`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repeat",
+          "hour",
+          "minute",
+          "days",
+          "everyHours",
+          "timeZone"
+        ],
+        "type": "object"
+      },
+      "StatusCounts": {
+        "description": "Thread counts per status.",
+        "properties": {
+          "in_flight": {
+            "description": "In flight.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "needs_you": {
+            "description": "Needs the owner.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "settled": {
+            "description": "Settled.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "snoozed": {
+            "description": "Snoozed.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "needs_you",
+          "in_flight",
+          "snoozed",
+          "settled"
+        ],
+        "type": "object"
+      },
+      "ThreadEvent": {
+        "description": "One event of a thread.",
+        "properties": {
+          "choices": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParsedChoices"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Parsed `Choices:` questions on this event, when present."
+          },
+          "clipped": {
+            "description": "The content was cut.",
+            "type": "boolean"
+          },
+          "content": {
+            "description": "Content, cut at the content limit.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Event time.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Event id.",
+            "type": "string"
+          },
+          "images": {
+            "description": "Image URLs from the event's `imeta` tags (new in hive-api; omitted when\nthere are none, so image-free threads match buzz-ui exactly).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "Author label.",
+            "type": "string"
+          },
+          "mentionsOwner": {
+            "description": "The event p-tags the owner.",
+            "type": "boolean"
+          },
+          "pubkey": {
+            "description": "Author.",
+            "type": "string"
+          },
+          "replyTo": {
+            "description": "The signed reply's parent, resolved by the relay on ingest.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "pubkey",
+          "label",
+          "createdAt",
+          "content",
+          "mentionsOwner",
+          "clipped"
+        ],
+        "type": "object"
+      },
+      "ThreadItem": {
+        "description": "One visual item in a thread: either a standalone message or a grouped progress card.",
+        "oneOf": [
+          {
+            "description": "A message shown directly in the thread.",
+            "properties": {
+              "eventId": {
+                "description": "Event id from `events`.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "message",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "eventId"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A grouped agent progress card placed at its latest reply's position.",
+            "properties": {
+              "card": {
+                "$ref": "#/components/schemas/ParsedProgressCard",
+                "description": "Card payload."
+              },
+              "kind": {
+                "const": "card",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "card"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ThreadProposal": {
+        "description": "A suggestion as sent to clients: the mark plus `stale`.",
+        "properties": {
+          "at": {
+            "description": "When.",
+            "type": "string"
+          },
+          "blocked": {
+            "description": "An agent's question or review is still waiting on the owner, so the\nsuggestion must not be offered or accepted.",
+            "type": "boolean"
+          },
+          "by": {
+            "description": "Who suggested it.",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "Quotes or links backing the reason.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "New for every suggestion.",
+            "type": "string"
+          },
+          "openQuestion": {
+            "description": "An open question, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why.",
+            "type": "string"
+          },
+          "stale": {
+            "description": "The thread moved past the version the suggestion covers.",
+            "type": "boolean"
+          },
+          "truncated": {
+            "description": "The whole thread could not be read.",
+            "type": "boolean"
+          },
+          "upTo": {
+            "description": "Latest event the suggestion covers.",
+            "type": "string"
+          },
+          "upToAt": {
+            "description": "Its time.",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/ProposalVerdict",
+            "description": "Verdict."
+          }
+        },
+        "required": [
+          "id",
+          "verdict",
+          "reason",
+          "evidence",
+          "openQuestion",
+          "upTo",
+          "upToAt",
+          "truncated",
+          "by",
+          "at",
+          "stale"
+        ],
+        "type": "object"
+      },
+      "ThreadRead": {
+        "description": "`GET /api/triage/thread` body.",
+        "properties": {
+          "anchored": {
+            "description": "The window is centered on a message older than the newest page.\nOmitted when false so older clients keep the previous JSON shape.",
+            "type": "boolean"
+          },
+          "events": {
+            "description": "Events, oldest first (the newest [`THREAD_EVENT_LIMIT`], or a window\naround `focus` when that event is older).",
+            "items": {
+              "$ref": "#/components/schemas/ThreadEvent"
+            },
+            "type": "array"
+          },
+          "items": {
+            "description": "Events grouped into standalone messages and agent progress cards.",
+            "items": {
+              "$ref": "#/components/schemas/ThreadItem"
+            },
+            "type": "array"
+          },
+          "ownerPubkey": {
+            "description": "Configured owner identity for decision readback.",
+            "type": "string"
+          },
+          "total": {
+            "description": "Kind-9 events in the thread.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "Anything missing or clipped.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ownerPubkey",
+          "events",
+          "total",
+          "truncated",
+          "items"
+        ],
+        "type": "object"
+      },
+      "TitleBody": {
+        "description": "One title in the response.",
+        "properties": {
+          "channelId": {
+            "description": "Channel the thread belongs to.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Stored title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "channelId"
+        ],
+        "type": "object"
+      },
+      "TitlesBody": {
+        "description": "`{\"titles\": {root: {title, channelId}}}`.",
+        "properties": {
+          "titles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TitleBody"
+            },
+            "description": "Roots the caller may see and that have a stored title.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "titles"
+        ],
+        "type": "object"
+      },
+      "TriageChannel": {
+        "description": "One channel (project) in the payload.",
+        "properties": {
+          "channelId": {
+            "description": "Channel id.",
+            "type": "string"
+          },
+          "channelName": {
+            "description": "Channel name.",
+            "type": "string"
+          },
+          "channelType": {
+            "description": "Channel type.",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/StatusCounts",
+            "description": "Thread counts per status."
+          },
+          "lastAt": {
+            "description": "Latest thread activity, or the channel's creation time when empty.",
+            "type": "string"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/ChannelPriority",
+            "description": "Priority."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TriageStatus",
+            "description": "Most urgent thread status (`settled` when empty)."
+          }
+        },
+        "required": [
+          "channelId",
+          "channelName",
+          "channelType",
+          "status",
+          "priority",
+          "counts",
+          "lastAt"
+        ],
+        "type": "object"
+      },
+      "TriageCounts": {
+        "description": "Needs-you threads split by what they ask, plus the hive's other signals.",
+        "properties": {
+          "decisions": {
+            "description": "Questions and reviews.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "done": {
+            "description": "Done reports.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pinned": {
+            "description": "Compatibility for older native clients; always zero.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "seedsDue": {
+            "description": "Seeds past their resurface time.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "suggestedSettles": {
+            "description": "Current settle suggestions on threads still needing the owner.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unclassified": {
+            "description": "No status line.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "waiting": {
+            "description": "Overdue in-flight threads.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisions",
+          "done",
+          "unclassified",
+          "pinned",
+          "waiting",
+          "seedsDue",
+          "suggestedSettles"
+        ],
+        "type": "object"
+      },
+      "TriagePayload": {
+        "description": "The full `/api/triage` body.",
+        "properties": {
+          "channels": {
+            "description": "Channels.",
+            "items": {
+              "$ref": "#/components/schemas/TriageChannel"
+            },
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/TriageCounts",
+            "description": "Breakdown."
+          },
+          "generatedAt": {
+            "description": "Generation time (ISO, milliseconds).",
+            "type": "string"
+          },
+          "needsYou": {
+            "description": "Threads needing the owner.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "description": "Store revision.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "seeds": {
+            "description": "Seeds.",
+            "items": {
+              "$ref": "#/components/schemas/TriageSeed"
+            },
+            "type": "array"
+          },
+          "threads": {
+            "description": "Threads.",
+            "items": {
+              "$ref": "#/components/schemas/TriageThread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "generatedAt",
+          "needsYou",
+          "counts",
+          "threads",
+          "channels",
+          "seeds"
+        ],
+        "type": "object"
+      },
+      "TriageSeed": {
+        "description": "A seed in the payload.",
+        "properties": {
+          "at": {
+            "description": "Capture time.",
+            "type": "string"
+          },
+          "due": {
+            "description": "Resurface time has passed.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Seed id.",
+            "type": "string"
+          },
+          "resurfaceAt": {
+            "description": "Resurface time.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The idea.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "resurfaceAt",
+          "at",
+          "id",
+          "due"
+        ],
+        "type": "object"
+      },
+      "TriageStatus": {
+        "description": "A thread's derived status.",
+        "enum": [
+          "needs_you",
+          "in_flight",
+          "snoozed",
+          "settled"
+        ],
+        "type": "string"
+      },
+      "TriageThread": {
+        "description": "One thread in the payload.",
+        "properties": {
+          "assigneeDoneAt": {
+            "description": "Assignee done time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "assigneeLabels": {
+            "description": "Labels for the assignees.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "assignees": {
+            "description": "Assignee pubkeys.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "channelId": {
+            "description": "Channel id.",
+            "type": "string"
+          },
+          "channelName": {
+            "description": "Channel name.",
+            "type": "string"
+          },
+          "channelType": {
+            "description": "Channel type.",
+            "type": "string"
+          },
+          "count": {
+            "description": "Kind-9 events.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "followUp": {
+            "description": "Follow-up due time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastAt": {
+            "description": "Latest event time.",
+            "type": "string"
+          },
+          "lastId": {
+            "description": "Latest event id.",
+            "type": "string"
+          },
+          "lastLabel": {
+            "description": "Label for the latest author.",
+            "type": "string"
+          },
+          "lastPubkey": {
+            "description": "Latest author.",
+            "type": "string"
+          },
+          "lastSnippet": {
+            "description": "Latest preview.",
+            "type": "string"
+          },
+          "mentionLastAt": {
+            "description": "Latest mention time.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mentionLastId": {
+            "description": "Latest mention id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "openAsk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenAsk"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open question/review."
+          },
+          "ownerLastAt": {
+            "description": "Owner's latest post.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pinned": {
+            "description": "Compatibility for older native clients; always false.",
+            "type": "boolean"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/ChannelPriority",
+            "description": "Channel priority."
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreadProposal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The beekeeper's suggestion."
+          },
+          "reportKind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Effective report kind."
+          },
+          "rootAt": {
+            "description": "Root time.",
+            "type": "string"
+          },
+          "rootId": {
+            "description": "Root event id.",
+            "type": "string"
+          },
+          "rootLabel": {
+            "description": "Label for the root author.",
+            "type": "string"
+          },
+          "rootPubkey": {
+            "description": "Root author.",
+            "type": "string"
+          },
+          "rootSnippet": {
+            "description": "Root preview.",
+            "type": "string"
+          },
+          "settledAt": {
+            "description": "When settled.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snoozeUntil": {
+            "description": "Active snooze expiry.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/TriageStatus",
+            "description": "Derived status."
+          },
+          "title": {
+            "description": "Short title written by the local model; absent until it exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The follow-up clock."
+          },
+          "warm": {
+            "description": "Settled with newer non-mention activity.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rootId",
+          "channelId",
+          "channelName",
+          "channelType",
+          "rootAt",
+          "rootSnippet",
+          "rootPubkey",
+          "lastId",
+          "lastAt",
+          "lastPubkey",
+          "lastSnippet",
+          "ownerLastAt",
+          "mentionLastId",
+          "mentionLastAt",
+          "reportKind",
+          "openAsk",
+          "assignees",
+          "assigneeDoneAt",
+          "count",
+          "status",
+          "warm",
+          "lastLabel",
+          "rootLabel",
+          "assigneeLabels",
+          "priority",
+          "settledAt",
+          "snoozeUntil",
+          "pinned",
+          "followUp",
+          "waiting",
+          "proposal"
+        ],
+        "type": "object"
+      },
+      "Waiting": {
+        "description": "The follow-up clock.",
+        "properties": {
+          "due": {
+            "description": "When the clock fires.",
+            "type": "string"
+          },
+          "overdue": {
+            "description": "Past due.",
+            "type": "boolean"
+          },
+          "since": {
+            "description": "The owner's last post.",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/WaitingSource",
+            "description": "`heuristic` or `follow_up`."
+          }
+        },
+        "required": [
+          "since",
+          "due",
+          "overdue",
+          "source"
+        ],
+        "type": "object"
+      },
+      "WaitingSource": {
+        "description": "Where a waiting clock came from.",
+        "enum": [
+          "heuristic",
+          "follow_up"
+        ],
+        "type": "string"
+      }
+    }
+  },
+  "info": {
+    "description": "Generated from the Rust types; do not edit. Covers the 200 bodies of the typed GET endpoints only. Parameters, authentication and the other endpoints are in README.md.",
+    "title": "Hive API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/agent-tiles": {
+      "get": {
+        "operationId": "getAgentTiles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentTiles"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Agent quota readings and use counts."
+      }
+    },
+    "/api/titles": {
+      "get": {
+        "operationId": "getTitles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitlesBody"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stored thread titles."
+      }
+    },
+    "/api/triage": {
+      "get": {
+        "operationId": "getTriage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriagePayload"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The inbox. `view=compact` has the same shape; `summary=1` is not described here."
+      }
+    },
+    "/api/triage/thread": {
+      "get": {
+        "operationId": "getThread",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadRead"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "The events of one thread."
+      }
+    }
+  }
+}

@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::hex_id::is_hex64;
@@ -50,7 +51,7 @@ struct RosterAgent {
 }
 
 /// One agent's pool reading.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuota {
     /// Agent pubkey (lowercase hex).
@@ -78,7 +79,7 @@ pub struct AgentQuota {
 }
 
 /// The `/api/agent-tiles` body.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, JsonSchema)]
 pub struct AgentTiles {
     /// Agents with a known pool.
     pub agents: Vec<AgentQuota>,

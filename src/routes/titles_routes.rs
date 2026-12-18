@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::Response;
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::guard::{authorize_nip98_caller, Req};
@@ -18,9 +19,9 @@ use crate::title_access::{visible_titles, VisibleTitle, MAX_ROOTS};
 use crate::titles::{read_saved_titles, titles_path};
 
 /// One title in the response.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct TitleBody {
+pub(super) struct TitleBody {
     /// Stored title.
     title: String,
     /// Channel the thread belongs to.
@@ -28,8 +29,8 @@ struct TitleBody {
 }
 
 /// `{"titles": {root: {title, channelId}}}`.
-#[derive(Debug, Serialize)]
-struct TitlesBody {
+#[derive(Debug, Serialize, JsonSchema)]
+pub(super) struct TitlesBody {
     /// Roots the caller may see and that have a stored title.
     titles: BTreeMap<String, TitleBody>,
 }

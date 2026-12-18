@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -291,7 +292,7 @@ pub async fn load_thread_versions(relay: &dyn RelayData, roots: &[String]) -> Re
 }
 
 /// One event of a thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadEvent {
     /// Event id.
@@ -349,7 +350,7 @@ pub fn imeta_images(imeta: Option<&Value>) -> Vec<String> {
 }
 
 /// `GET /api/triage/thread` body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct ThreadRead {
     /// Configured owner identity for decision readback.
     #[serde(rename = "ownerPubkey")]
