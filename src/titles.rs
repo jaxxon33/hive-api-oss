@@ -382,6 +382,7 @@ mod tests {
             mentions_owner: false,
             clipped: false,
             images: Vec::new(),
+            choices: None,
         }
     }
 
