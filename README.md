@@ -1,7 +1,11 @@
 # hive-api
 
-HTTP backend for the [Apple](https://github.com/jaxxon33/hive-apple-source) and
-[Linux](https://github.com/jaxxon33/hive-linux-oss) Hive apps. The clients read
+**Most people want [hive-server](https://github.com/jaxxon33/hive-server-oss)**:
+it runs hive-api together with the relay, database and agents, with one setup
+script. This README is for running hive-api on its own or working on it.
+
+HTTP backend for the Hive apps: the [Linux](https://github.com/jaxxon33/hive-linux-oss)
+client and the Hive app for iPhone, iPad and Mac (its source is not public yet). The clients read
 Hive data and pair devices here. They sign and publish messages directly to the stock
 [Block Buzz relay](https://github.com/block/buzz).
 Use [hive-server](https://github.com/jaxxon33/hive-server-oss) for the supported
@@ -15,6 +19,11 @@ signed kind 9/9007/9000/9001/7/5/41010 events straight to the relay's `POST /eve
   no workspace.
 - Dependencies are pinned to the relay's versions where they overlap (axum 0.8,
   tokio 1, sqlx 0.9, nostr 0.44, serde 1, tower 0.5, sha2 0.11, reqwest 0.13).
+
+Names you will meet below: **buzz-ui** is the older web console that hive-api
+replaced (sections about it only matter when migrating from it); the
+**beekeeper** is an optional agent that posts triage suggestions; `gx10` in
+`/api/gx10/system` is a historical name for the host-activity probe.
 
 ## Endpoints
 
@@ -317,6 +326,11 @@ only contains the relay's migrations and `Cargo.toml`, so this was judged from
 design, not from the relay's route table; see the PR's open questions.
 
 ## Local agents
+
+Only for agents run as `buzz-acp` systemd user units on the hive-api host.
+hive-server's hosted agents (`/api/hosted/*`) do not use this. Scheduled jobs,
+including the launchd pause bridge (`deploy/launchd-job.py`), are described in
+[docs/JOBS.md](docs/JOBS.md).
 
 `/api/agents` reads `buzz-acp-<name>.env` files (never writes them) and asks
 `systemctl --user show buzz-acp@<name> -p ActiveState -p SubState -p MainPID`,
