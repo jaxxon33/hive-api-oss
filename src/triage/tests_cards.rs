@@ -100,6 +100,32 @@ fn leaves_unrequested_replies_as_messages() {
 }
 
 #[test]
+fn shows_every_event_exactly_once() {
+    use std::collections::HashSet;
+
+    let mut events: Vec<ThreadEvent> = (0..20)
+        .map(|i| {
+            if i % 3 == 0 {
+                post(&format!("p{i}"), "Owner", "@Sol go")
+            } else {
+                post(&format!("s{i}"), "Sol", if i % 4 == 0 { "x\nStatus: done" } else { "x" })
+            }
+        })
+        .collect();
+    let expected: HashSet<String> = events.iter().map(|e| e.id.clone()).collect();
+    let items = annotate_thread(&mut events, OWNER);
+    let ids: Vec<String> = items
+        .into_iter()
+        .flat_map(|item| match item {
+            ThreadItem::Message { event_id } => vec![event_id],
+            ThreadItem::Card { card } => card.reply_ids,
+        })
+        .collect();
+    assert_eq!(ids.len(), events.len());
+    assert_eq!(ids.into_iter().collect::<HashSet<_>>(), expected);
+}
+
+#[test]
 fn recognises_owner_by_key_only() {
     let mut imposter = post("imposter", "Owner", "@Sol build it");
     imposter.pubkey = OTHER.to_string();
