@@ -387,6 +387,22 @@ PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=... \
 or point `DATABASE_URL` at a database that already carries the relay schema (it
 seeds rows under a random community id and removes them again).
 
+### API types for the apps
+
+[`docs/openapi.json`](docs/openapi.json) describes the replies of
+`GET /api/triage`, `/api/triage/thread`, `/api/agent-tiles` and `/api/titles`.
+It is generated from the Rust types, for apps to generate their own types from.
+`cargo test` fails when a type changes and the file does not. To update it:
+
+```sh
+cargo run --example print-openapi > docs/openapi.json
+```
+
+Adding a field is safe for the apps. Before removing, renaming or retyping a
+field, or adding a value to an `enum` list, check that released apps can still
+read the reply. Jobs, push, sign-in, `?summary=1` and `POST /api/triage` are not
+in the file: their replies are built by hand.
+
 ## Thread media (new in hive-api)
 
 `GET /api/triage/media?root=<thread root>&url=<relay media URL>[&thumb=1]`

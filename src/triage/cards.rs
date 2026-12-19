@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use chrono_tz::Tz;
 use regex::Regex;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::db::load::ThreadEvent;
@@ -21,7 +22,7 @@ const ROUTINE_MARKER: &str = "hive-routine v1";
 const DAY_NAMES: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 /// State of an agent progress card in a thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ProgressState {
     /// Agent has replied since the owner's mention, with no closing `Status:` yet.
@@ -35,7 +36,7 @@ pub enum ProgressState {
 }
 
 /// One multiple-choice question parsed from a `Choices:` line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceQuestion {
     /// Nearest non-empty non-`Choices:` line above, cleaned of Markdown markers.
@@ -47,7 +48,7 @@ pub struct ChoiceQuestion {
 }
 
 /// Parsed `Choices:` questions attached to a thread message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedChoices {
     /// Questions in order (1..=10).
@@ -57,7 +58,7 @@ pub struct ParsedChoices {
 }
 
 /// Owner's recorded approval decision for a review card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ApprovalDecision {
     /// Owner replied `Approved: <action>`.
@@ -67,7 +68,7 @@ pub enum ApprovalDecision {
 }
 
 /// Schedule cadence for a Hive routine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RepeatKind {
     /// Every day at `hour:minute` in `time_zone`.
@@ -79,7 +80,7 @@ pub enum RepeatKind {
 }
 
 /// Parsed schedule from an `Every: hive-routine v1 ...` line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RoutineSchedule {
     /// Cadence kind.
@@ -97,7 +98,7 @@ pub struct RoutineSchedule {
 }
 
 /// Parsed routine creation proposal inside an approval card.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedRoutineProposal {
     /// Routine display name (<= 100 chars).
@@ -117,7 +118,7 @@ pub struct ParsedRoutineProposal {
 }
 
 /// Parsed `Approve:` action and state on a progress card.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedApproval {
     /// Action text from the last `Approve:` line.
@@ -132,7 +133,7 @@ pub struct ParsedApproval {
 }
 
 /// Grouped replies for one agent task in a thread.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedProgressCard {
     /// Agent display label.
@@ -147,7 +148,7 @@ pub struct ParsedProgressCard {
 }
 
 /// One visual item in a thread: either a standalone message or a grouped progress card.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ThreadItem {
     /// A message shown directly in the thread.

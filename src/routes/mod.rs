@@ -1,6 +1,7 @@
 //! The HTTP routes. Paths, methods, query parameters, status codes and JSON
 //! shapes follow buzz-ui's `app/api/**/route.ts`.
 
+pub mod api_schema;
 pub mod auth_routes;
 mod desktop_routes;
 mod drive_routes;
