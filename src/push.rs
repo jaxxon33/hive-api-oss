@@ -30,7 +30,7 @@ use crate::google::GoogleToken;
 use crate::jstime::{iso_ms, now_ms, parse_ms};
 use crate::state::AppState;
 use crate::state_file::{lock_for, read_json, write_json_atomic};
-use crate::triage::model::{TriagePayload, TriageStatus, TriageThread};
+use crate::triage::model::{ReportKind, TriagePayload, TriageStatus, TriageThread};
 
 /// How often the worker looks for new replies.
 const POLL: Duration = Duration::from_secs(5);
@@ -128,6 +128,43 @@ pub struct PushFile {
     pub badge: Option<i64>,
 }
 
+/// Custom lock-screen notification sound bundled in the Apple and Android apps.
+/// Older app builds without the bundled file fall back to the OS default sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PushSound {
+    /// Rising chime for questions, reviews, untagged alerts, or mixed summaries.
+    #[default]
+    NeedsYou,
+    /// Softer chime for routine `Status: done` updates.
+    Done,
+}
+
+impl PushSound {
+    /// Filename inside the Apple app bundle for APNs `aps.sound`.
+    pub fn apns_name(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "hive_needs_you.wav",
+            Self::Done => "hive_done.wav",
+        }
+    }
+
+    /// Logical cue identifier in FCM `data.sound` (selects Android notification channel).
+    pub fn fcm_name(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "needs_you",
+            Self::Done => "done",
+        }
+    }
+
+    fn for_thread(thread: &TriageThread) -> Self {
+        if thread.report_kind == Some(ReportKind::Done) {
+            Self::Done
+        } else {
+            Self::NeedsYou
+        }
+    }
+}
+
 /// One alert to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
@@ -137,6 +174,8 @@ pub struct Alert {
     pub body: String,
     /// Thread to open; `None` for a summary.
     pub open: Option<OpenThread>,
+    /// Which bundled Hive chime to play on the lock screen.
+    pub sound: PushSound,
 }
 
 /// The thread an alert opens, and the message it is about (for Settle).
@@ -190,7 +229,7 @@ fn alert_for(thread: &TriageThread) -> Alert {
         last_id: thread.last_id.clone(),
         last_at: thread.last_at.clone(),
     };
-    Alert { title, body, open: Some(open) }
+    Alert { title, body, open: Some(open), sound: PushSound::for_thread(thread) }
 }
 
 /// Decide this pass's pushes and update `file.notified` / `file.badge`.
@@ -219,10 +258,16 @@ pub fn plan(file: &mut PushFile, payload: &TriagePayload, owners: &[String], now
     }
     fresh.sort_by(|a, b| b.last_at.cmp(&a.last_at));
     let alerts = if fresh.len() > SUMMARY_OVER {
+        let sound = if fresh.iter().all(|t| t.report_kind == Some(ReportKind::Done)) {
+            PushSound::Done
+        } else {
+            PushSound::NeedsYou
+        };
         vec![Alert {
             title: "Hive".into(),
             body: format!("{} threads have new replies for you", fresh.len()),
             open: None,
+            sound,
         }]
     } else {
         fresh.iter().map(|t| alert_for(t)).collect()
@@ -237,7 +282,7 @@ pub fn alert_body(alert: &Alert, badge: i64) -> Value {
         "aps": {
             "alert": { "title": alert.title, "body": alert.body },
             "badge": badge,
-            "sound": "default",
+            "sound": alert.sound.apns_name(),
         }
     });
     if let Some(open) = &alert.open {
@@ -254,7 +299,11 @@ pub fn alert_body(alert: &Alert, badge: i64) -> Value {
 /// The FCM data for an alert. Data-only, so the app builds the notification
 /// (with Settle / Snooze) itself; no message text, only the channel name.
 pub fn fcm_data(alert: &Alert, badge: i64) -> BTreeMap<String, String> {
-    let mut data = BTreeMap::from([("title".to_string(), "Hive".to_string()), ("badge".into(), badge.to_string())]);
+    let mut data = BTreeMap::from([
+        ("title".to_string(), "Hive".to_string()),
+        ("badge".into(), badge.to_string()),
+        ("sound".into(), alert.sound.fcm_name().into()),
+    ]);
     match &alert.open {
         Some(open) => {
             data.insert("kind".into(), "thread".into());
@@ -753,15 +802,19 @@ mod tests {
             last_id: "e".into(),
             last_at: "t0".into(),
         };
-        let alert = Alert { title: "t".into(), body: "b".into(), open: Some(open) };
+        let alert = Alert { title: "t".into(), body: "b".into(), open: Some(open), sound: PushSound::NeedsYou };
         let body = alert_body(&alert, 4);
         assert_eq!(body["aps"]["badge"], 4);
+        assert_eq!(body["aps"]["sound"], "hive_needs_you.wav");
         assert_eq!(body["aps"]["thread-id"], "r");
         assert_eq!(body["aps"]["category"], THREAD_CATEGORY);
         assert_eq!((body["lastId"].as_str(), body["lastAt"].as_str()), (Some("e"), Some("t0")));
         assert_eq!(body["channelId"], "c");
         assert_eq!(body["rootId"], "r");
-        assert!(alert_body(&Alert { open: None, ..alert }, 0).get("rootId").is_none());
+        let done_alert = Alert { open: None, sound: PushSound::Done, ..alert };
+        let done_body = alert_body(&done_alert, 0);
+        assert!(done_body.get("rootId").is_none());
+        assert_eq!(done_body["aps"]["sound"], "hive_done.wav");
     }
 
     #[test]
@@ -776,10 +829,60 @@ mod tests {
         assert_eq!(data["badge"], "1");
         let all = data.values().cloned().collect::<Vec<_>>().join(" ");
         assert!(!all.contains("the reply") && !all.contains("Phone alerts") && !all.contains("root text"), "{all}");
-        let summary = Alert { title: "Hive".into(), body: "5 threads have new replies for you".into(), open: None };
+        assert_eq!(data["sound"], "needs_you");
+        let summary = Alert {
+            title: "Hive".into(),
+            body: "5 threads have new replies for you".into(),
+            open: None,
+            sound: PushSound::Done,
+        };
         let data = fcm_data(&summary, 5);
         assert_eq!((data["kind"].as_str(), data["body"].as_str()), ("summary", "5 threads have new replies for you"));
+        assert_eq!(data["sound"], "done");
         assert!(!data.contains_key("rootId"));
+    }
+
+    #[test]
+    fn push_sound_distinguishes_done_from_urgent_and_summaries() {
+        let mut file = PushFile { badge: Some(0), ..PushFile::default() };
+        let mut done_t = thread("r-done", "e1", TriageStatus::NeedsYou, "agent");
+        done_t.report_kind = Some(ReportKind::Done);
+        let mut ask_t = thread("r-ask", "e2", TriageStatus::NeedsYou, "agent");
+        ask_t.report_kind = Some(ReportKind::Question);
+        let p = payload(vec![done_t, ask_t]);
+        let first = plan(&mut file, &p, &[OWNER.into()], NOW);
+        assert_eq!(first.alerts.len(), 2);
+        let done_alert = first.alerts.iter().find(|a| a.open.as_ref().unwrap().root_id == "r-done").unwrap();
+        let ask_alert = first.alerts.iter().find(|a| a.open.as_ref().unwrap().root_id == "r-ask").unwrap();
+        assert_eq!(done_alert.sound, PushSound::Done);
+        assert_eq!(ask_alert.sound, PushSound::NeedsYou);
+
+        // Summary of all-done threads gets Done sound.
+        let mut file_done = PushFile { badge: Some(0), ..PushFile::default() };
+        let all_done: Vec<_> = (0..4)
+            .map(|i| {
+                let mut t = thread(&format!("d{i}"), &format!("m{i}"), TriageStatus::NeedsYou, "agent");
+                t.report_kind = Some(ReportKind::Done);
+                t
+            })
+            .collect();
+        let res_done = plan(&mut file_done, &payload(all_done), &[OWNER.into()], NOW + 1_000);
+        assert_eq!(res_done.alerts.len(), 1);
+        assert_eq!(res_done.alerts[0].sound, PushSound::Done);
+
+        // Summary with even one non-done thread gets NeedsYou sound.
+        let mut file_mix = PushFile { badge: Some(0), ..PushFile::default() };
+        let mut mixed: Vec<_> = (0..4)
+            .map(|i| {
+                let mut t = thread(&format!("x{i}"), &format!("m{i}"), TriageStatus::NeedsYou, "agent");
+                t.report_kind = Some(ReportKind::Done);
+                t
+            })
+            .collect();
+        mixed[2].report_kind = Some(ReportKind::Review);
+        let res_mix = plan(&mut file_mix, &payload(mixed), &[OWNER.into()], NOW + 2_000);
+        assert_eq!(res_mix.alerts.len(), 1);
+        assert_eq!(res_mix.alerts[0].sound, PushSound::NeedsYou);
     }
 
     #[test]
