@@ -5,7 +5,7 @@ it runs hive-api together with the relay, database and agents, with one setup
 script. This README is for running hive-api on its own or working on it.
 
 HTTP backend for the Hive apps: the [Linux](https://github.com/jaxxon33/hive-linux-oss)
-client and the Hive app for iPhone, iPad and Mac (its source is not public yet). The clients read
+client and the Hive app for [iPhone, iPad and Mac](https://github.com/jaxxon33/hive-apple-source). The clients read
 Hive data and pair devices here. They sign and publish messages directly to the stock
 [Block Buzz relay](https://github.com/block/buzz).
 Use [hive-server](https://github.com/jaxxon33/hive-server-oss) for the supported
