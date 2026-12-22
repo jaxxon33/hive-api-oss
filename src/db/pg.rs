@@ -6,7 +6,7 @@ use sqlx::AssertSqlSafe;
 use sqlx::Row;
 
 use super::sql::{self, fill};
-use super::{MemberRow, RelayData, TriageRows};
+use super::{FactsCache, MemberRow, RelayData, TriageRows};
 use crate::error::{Error, Res};
 use crate::hex_id::{assert_hex64, assert_hex_pubkey, assert_uuid};
 
@@ -20,7 +20,13 @@ pub struct PgRelay {
     owner: String,
     /// Other pubkeys that post as the owner (e.g. an Apple TV's own key).
     aliases: std::sync::Arc<std::sync::RwLock<Vec<String>>>,
+    /// Profile rows, reused briefly: every triage, thread and agent read needs
+    /// them and names rarely change.
+    profiles: std::sync::Arc<FactsCache<Vec<(String, String)>>>,
 }
+
+/// How long profile names may be reused.
+const PROFILES_TTL_MS: i64 = 30_000;
 
 impl PgRelay {
     /// Connect to the relay database.
@@ -56,6 +62,7 @@ impl PgRelay {
             community: assert_uuid(community)?,
             owner: assert_hex_pubkey(owner)?,
             aliases: Default::default(),
+            profiles: std::sync::Arc::new(FactsCache::new(PROFILES_TTL_MS)),
         })
     }
 
@@ -110,6 +117,19 @@ impl PgRelay {
     /// Run statements in one read-only transaction. `triage` adds the triage
     /// query's planner and sort-memory settings.
     async fn read(&self, statements: &[String], triage: bool) -> Res<Vec<Vec<sqlx::postgres::PgRow>>> {
+        self.run(statements, triage, false).await
+    }
+
+    /// [`Self::read`] for statements whose text never changes while the server
+    /// runs. They are prepared once per connection, so Postgres keeps the plan:
+    /// planning these over the partitioned events table costs more than
+    /// running most of them. Statements that embed a thread, channel or search
+    /// term must use [`Self::read`], or they would fill the statement cache.
+    async fn read_prepared(&self, statements: &[String], triage: bool) -> Res<Vec<Vec<sqlx::postgres::PgRow>>> {
+        self.run(statements, triage, true).await
+    }
+
+    async fn run(&self, statements: &[String], triage: bool, prepared: bool) -> Res<Vec<Vec<sqlx::postgres::PgRow>>> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION READ ONLY").execute(&mut *tx).await?;
         sqlx::query("SET LOCAL statement_timeout = 30000").execute(&mut *tx).await?;
@@ -121,7 +141,11 @@ impl PgRelay {
         for statement in statements {
             // Audited: every statement is a constant template whose only
             // interpolated values passed assert_uuid / assert_hex64.
-            out.push(sqlx::raw_sql(AssertSqlSafe(statement.as_str())).fetch_all(&mut *tx).await?);
+            out.push(if prepared {
+                sqlx::query(AssertSqlSafe(statement.clone())).persistent(true).fetch_all(&mut *tx).await?
+            } else {
+                sqlx::raw_sql(AssertSqlSafe(statement.as_str())).fetch_all(&mut *tx).await?
+            });
         }
         tx.rollback().await?;
         Ok(out)
@@ -161,13 +185,13 @@ fn text_rows(rows: &[sqlx::postgres::PgRow]) -> Res<Vec<String>> {
 impl RelayData for PgRelay {
     fn change_rows(&self) -> BoxFuture<'_, Res<Vec<String>>> {
         Box::pin(async move {
-            let sets = self.read(&[self.fill_common(sql::CHANGE_ROWS)], false).await?;
+            let sets = self.read_prepared(&[self.fill_common(sql::CHANGE_ROWS)], false).await?;
             text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())
         })
     }
     fn working_rows(&self) -> BoxFuture<'_, Res<Vec<String>>> {
         Box::pin(async move {
-            let sets = self.read(&[self.fill_common(sql::WORKING_AGENTS)], false).await?;
+            let sets = self.read_prepared(&[self.fill_common(sql::WORKING_AGENTS)], false).await?;
             text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())
         })
     }
@@ -179,7 +203,7 @@ impl RelayData for PgRelay {
     fn triage_rows(&self) -> BoxFuture<'_, Res<TriageRows>> {
         Box::pin(async move {
             let statements = [self.fill_common(sql::TRIAGE_FACTS), self.fill_common(sql::EMPTY_CHANNEL_CANDIDATES)];
-            let sets = self.read(&statements, true).await?;
+            let sets = self.read_prepared(&statements, true).await?;
             let mut iter = sets.iter();
             let facts = iter.next().map(|rows| text_rows(rows)).transpose()?.unwrap_or_default();
             let empty = iter.next().map(|rows| text_rows(rows)).transpose()?.unwrap_or_default();
@@ -189,12 +213,15 @@ impl RelayData for PgRelay {
 
     fn profile_rows(&self) -> BoxFuture<'_, Res<Vec<(String, String)>>> {
         Box::pin(async move {
-            let sets = self.read(&[self.fill_common(sql::PROFILE_LABELS)], false).await?;
-            let mut out = Vec::new();
-            for row in sets.iter().flatten() {
-                out.push((row.try_get::<String, _>(0)?, row.try_get::<String, _>(1)?));
-            }
-            Ok(out)
+            let load = || async {
+                let sets = self.read_prepared(&[self.fill_common(sql::PROFILE_LABELS)], false).await?;
+                let mut out = Vec::new();
+                for row in sets.iter().flatten() {
+                    out.push((row.try_get::<String, _>(0)?, row.try_get::<String, _>(1)?));
+                }
+                Ok::<_, Error>(out)
+            };
+            Ok(self.profiles.get(crate::jstime::now_ms, load).await?.value)
         })
     }
 

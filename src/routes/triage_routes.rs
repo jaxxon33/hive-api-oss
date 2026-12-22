@@ -65,8 +65,9 @@ pub async fn get_triage(
     Query(params): Query<Vec<(String, String)>>,
 ) -> Response {
     let now = now_ms();
+    let since = state.changes.data_since();
     let mut payload =
-        match load_triage_cached(state.relay.as_ref(), &state.config, now, state.triage_facts.as_ref()).await {
+        match load_triage_cached(state.relay.as_ref(), &state.config, now, state.triage_facts.as_ref(), since).await {
             Ok(payload) => payload,
             Err(error) => return fail(500, error),
         };

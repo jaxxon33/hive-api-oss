@@ -14,7 +14,7 @@
 //! (Google relays them): only the channel name and the ids the app needs,
 //! which then fetches the thread itself over the tailnet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -579,10 +579,35 @@ pub struct Outgoing<'a> {
     pub collapse_id: Option<&'a str>,
 }
 
-/// Send to every registered device; forget dead tokens.
+/// Drop the registrations of paired devices that are no longer paired.
+/// Registrations made with the owner's own credential have no device id and stay.
+fn drop_unpaired(devices: &mut BTreeMap<String, PushDevice>, paired: &BTreeSet<String>) {
+    devices.retain(|_, device| device.hive_device_id.as_ref().is_none_or(|id| paired.contains(id)));
+}
+
+/// Forget push registrations left by revoked devices, so a lost phone stops
+/// getting alerts. Returns the devices that may still be sent to.
+pub async fn forget_unpaired(state: &AppState) -> Res<BTreeMap<String, PushDevice>> {
+    let store = crate::auth::store::read_auth_store(&state.config.auth_store_path()).await?;
+    let paired: BTreeSet<String> = store.devices.values().map(|device| device.id.clone()).collect();
+    update_file(&push_path(state), |file| {
+        drop_unpaired(&mut file.devices, &paired);
+        file.devices.clone()
+    })
+    .await
+}
+
+/// Send to every registered device that is still paired; forget dead tokens.
 pub async fn send_all(state: &AppState, out: Outgoing<'_>) -> usize {
     let path = push_path(state);
-    let devices = read_file(&path).await.devices;
+    let devices = match forget_unpaired(state).await {
+        Ok(devices) => devices,
+        Err(error) => {
+            // Without the pairing list a revoked phone cannot be told apart.
+            tracing::warn!(%error, "push skipped: could not check paired devices");
+            return 0;
+        }
+    };
     let (apns, fcm) = (state.push.apns(), state.push.fcm());
     let mut sent = 0;
     let mut gone = Vec::new();
@@ -630,7 +655,10 @@ async fn run(state: AppState) {
             }
         }
         let now = now_ms();
-        let mut payload = match crate::db::load::load_triage(state.relay.as_ref(), &state.config, now).await {
+        let since = state.changes.data_since();
+        let cache = state.triage_facts.as_ref();
+        let loaded = crate::db::load::load_triage_cached(state.relay.as_ref(), &state.config, now, cache, since).await;
+        let mut payload = match loaded {
             Ok(payload) => payload,
             Err(error) => {
                 tracing::warn!(%error, "push: could not load triage");
@@ -649,7 +677,8 @@ async fn run(state: AppState) {
             let collapse = alert.open.as_ref().map(|open| open.root_id.as_str());
             let (apns, fcm) = (alert_body(alert, planned.badge), fcm_data(alert, planned.badge));
             let sent = send_all(&state, Outgoing { apns: &apns, fcm: Some(&fcm), collapse_id: collapse }).await;
-            tracing::info!(title = %alert.title, sent, "push alert");
+            // No title here: it names the project and thread, and logs are kept.
+            tracing::info!(sent, "push alert");
         }
         if let Some(badge) = planned.badge_only {
             let apns = json!({ "aps": { "badge": badge } });
@@ -715,6 +744,23 @@ mod tests {
 
     const NOW: i64 = 1_791_700_000_000;
     const OWNER: &str = "owner";
+
+    #[test]
+    fn a_revoked_device_loses_its_registration() {
+        let device = |id: Option<&str>| PushDevice {
+            environment: PushEnvironment::Production,
+            device_name: "phone".into(),
+            hive_device_id: id.map(str::to_string),
+            registered_at: String::new(),
+        };
+        let mut devices = BTreeMap::from([
+            ("kept".to_string(), device(Some("paired"))),
+            ("lost".to_string(), device(Some("revoked"))),
+            ("owner".to_string(), device(None)),
+        ]);
+        drop_unpaired(&mut devices, &BTreeSet::from(["paired".to_string()]));
+        assert_eq!(devices.keys().collect::<Vec<_>>(), ["kept", "owner"]);
+    }
 
     #[test]
     fn first_pass_records_without_alerting() {

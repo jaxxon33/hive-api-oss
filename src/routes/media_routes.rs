@@ -10,7 +10,7 @@ use super::fail;
 use super::guard::{authorize_media_read, Req};
 use crate::auth::gate::WriteAuth;
 use crate::hex_id::assert_hex64;
-use crate::media::{content_type_for_ext, parse_media_url, MAX_MEDIA_BYTES};
+use crate::media::{content_type_for_ext, parse_media_url, raster_type, MAX_MEDIA_BYTES};
 use crate::state::AppState;
 
 fn first_param(params: &[(String, String)], name: &str) -> Option<String> {
@@ -54,11 +54,11 @@ pub async fn get_media(
     };
     let fallback = if thumb { Some("image/jpeg") } else { content_type_for_ext(&media_ref.ext) };
     let stored = blob.content_type.as_str();
-    let content_type = if stored.starts_with("image/") {
-        stored.to_string()
+    let content_type = if let Some(raster) = raster_type(stored) {
+        raster
     } else if stored.is_empty() || stored == "application/octet-stream" {
         match fallback {
-            Some(guess) => guess.to_string(),
+            Some(guess) => guess,
             None => return fail(404, "not an image"),
         }
     } else {
@@ -72,6 +72,7 @@ pub async fn get_media(
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CACHE_CONTROL, "private, max-age=86400")
         .header("x-content-type-options", "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox")
         .body(Body::from(blob.bytes))
         .unwrap_or_else(|_| fail(500, "could not build the response"))
 }

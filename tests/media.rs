@@ -150,3 +150,16 @@ fn imeta_tags_become_thread_event_images() {
     assert_eq!(imeta_images(Some(&tags)), vec![png_url(), "https://relay.example.test/media/plain.JPG".to_string()]);
     assert!(imeta_images(None).is_empty());
 }
+
+#[tokio::test]
+async fn a_stored_svg_is_not_served_as_an_image() {
+    let relay = FakeRelay { blob_refs: vec![(id(1), sha())], ..FakeRelay::default() };
+    let h = harness(relay);
+    let blob = Blob { bytes: b"<svg onload='x()'/>".to_vec(), content_type: "image/svg+xml".into() };
+    let media =
+        Arc::new(FakeMedia { blobs: HashMap::from([(format!("{}.svg", sha()), blob)]), ..FakeMedia::default() });
+    let app = router(h.state.clone().with_media(media));
+    let uri = media_uri(1, &format!("https://relay.example.test/media/{}.svg", sha()), false);
+    let auth = format!("Device {}", pair_device(&h, "view").await);
+    assert_eq!(get(&app, &uri, &[("authorization", &auth)]).await.status, StatusCode::NOT_FOUND);
+}

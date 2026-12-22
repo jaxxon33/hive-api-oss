@@ -3,7 +3,10 @@ use crate::{error::Res, state::AppState, working::WorkingSnapshot};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    sync::Arc,
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -23,8 +26,15 @@ pub struct ChangeSnapshot {
 /// One sampler/cache shared by all active clients.
 pub struct ChangeService {
     cache: Mutex<Option<(Instant, ChangeSnapshot)>>,
+    /// Clock time (ms) by which the current `data_cursor` had been read; 0
+    /// before the first sample.
+    data_since: AtomicI64,
 }
 impl ChangeService {
+    /// Rows read from this moment on include every change clients know about.
+    pub fn data_since(&self) -> i64 {
+        self.data_since.load(Ordering::Acquire)
+    }
     /// Sample at most once per two seconds, across all clients.
     pub async fn sample(&self, state: &AppState) -> Res<ChangeSnapshot> {
         let mut cache = self.cache.lock().await;
@@ -39,6 +49,9 @@ impl ChangeService {
         let data_cursor = hash(&serde_json::to_vec(&(rows, triage.revision))?);
         let cursor = hash(&serde_json::to_vec(&(&data_cursor, &working.entries))?);
         let snapshot = ChangeSnapshot { cursor, data_cursor, working };
+        if cache.as_ref().is_none_or(|(_, last)| last.data_cursor != snapshot.data_cursor) {
+            self.data_since.store(crate::jstime::now_ms(), Ordering::Release);
+        }
         *cache = Some((Instant::now(), snapshot.clone()));
         Ok(snapshot)
     }

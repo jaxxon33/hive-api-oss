@@ -211,7 +211,13 @@ pub async fn post_devices(
                 return fail(400, "id must be a device id");
             }
             match revoke_device(&id, &file, now).await {
-                Ok(revoked) => json_no_store(StatusCode::OK, &json!({ "revoked": revoked })),
+                Ok(revoked) => {
+                    // Sending checks pairing again, so a failure here only delays the cleanup.
+                    if let Err(error) = crate::push::forget_unpaired(&state).await {
+                        tracing::warn!(%error, "could not forget a revoked device's push registration");
+                    }
+                    json_no_store(StatusCode::OK, &json!({ "revoked": revoked }))
+                }
                 Err(error) => fail(400, error),
             }
         }

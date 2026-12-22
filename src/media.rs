@@ -85,6 +85,23 @@ pub fn content_type_for_ext(ext: &str) -> Option<&'static str> {
     }
 }
 
+/// A stored type that is safe to serve as an image. SVG is not: opened on its
+/// own it is a document that can run scripts on this origin.
+pub fn raster_type(content_type: &str) -> Option<&'static str> {
+    match content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "image/png" => Some("image/png"),
+        "image/jpeg" | "image/jpg" => Some("image/jpeg"),
+        "image/gif" => Some("image/gif"),
+        "image/webp" => Some("image/webp"),
+        "image/heic" => Some("image/heic"),
+        "image/heif" => Some("image/heif"),
+        "image/avif" => Some("image/avif"),
+        "image/bmp" => Some("image/bmp"),
+        "image/tiff" => Some("image/tiff"),
+        _ => None,
+    }
+}
+
 /// S3 (MinIO) settings for the relay's media bucket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S3Settings {
@@ -193,6 +210,14 @@ mod tests {
             assert!(parse_media_url(&url, HOST).is_err(), "accepted {url}");
         }
         assert!(parse_media_url(&format!("https://{HOST}/media/{}.png", sha()), "").is_err());
+    }
+
+    #[test]
+    fn only_raster_images_are_served() {
+        assert_eq!(raster_type("image/PNG; charset=x"), Some("image/png"));
+        for refused in ["image/svg+xml", "image/svg+xml; charset=utf-8", "text/html", "image/", ""] {
+            assert_eq!(raster_type(refused), None, "{refused}");
+        }
     }
 
     #[test]
