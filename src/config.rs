@@ -88,6 +88,31 @@ pub struct Config {
     /// `HIVE_REQUIRE_AUTH=1`: every route except `/api/version` and
     /// `/api/auth/*` needs the owner or a paired device (self-hosted servers).
     pub require_auth: bool,
+    /// `HIVE_REQUIRE_AUTH=report`: nothing is refused, but every kind of
+    /// caller that `1` would refuse is logged once, so an existing deployment
+    /// can find its unpaired clients before turning it on.
+    pub auth_report: bool,
+    /// Built web app served at `/hive/`; off when unset.
+    pub web_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuthMode {
+    Open,
+    Report,
+    Require,
+}
+
+/// `HIVE_REQUIRE_AUTH`. A value that is not understood stops the server: it
+/// must never quietly mean "open".
+fn auth_mode(lookup: &dyn Fn(&str) -> Option<String>) -> Res<AuthMode> {
+    let value = nonempty(lookup, "HIVE_REQUIRE_AUTH").unwrap_or_default().to_ascii_lowercase();
+    match value.as_str() {
+        "1" | "true" | "on" | "yes" => Ok(AuthMode::Require),
+        "report" => Ok(AuthMode::Report),
+        "" | "0" | "false" | "off" | "no" => Ok(AuthMode::Open),
+        _ => Err(Error::new("HIVE_REQUIRE_AUTH must be 1, report or 0")),
+    }
 }
 
 fn desktop_control_origin(lookup: &dyn Fn(&str) -> Option<String>) -> Res<Option<String>> {
@@ -243,6 +268,7 @@ impl Config {
         let port_text = first(lookup, &["HIVE_PORT", "PORT"]).unwrap_or_else(|| "3100".into());
         let port = port_text.parse::<u16>().map_err(|_| Error::new(format!("invalid port: {port_text}")))?;
         let (desktop, desktop_warning) = desktop(lookup)?;
+        let auth_mode = auth_mode(lookup)?;
         Ok(Self {
             database_url,
             community_id,
@@ -276,8 +302,9 @@ impl Config {
             desktop_control_origin: desktop_control_origin(lookup)?,
             display_bridge_url: display_bridge(lookup)?,
             display_url: nonempty(lookup, "HIVE_DISPLAY_URL"),
-            require_auth: nonempty(lookup, "HIVE_REQUIRE_AUTH")
-                .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "on")),
+            require_auth: auth_mode == AuthMode::Require,
+            auth_report: auth_mode == AuthMode::Report,
+            web_dir: nonempty(lookup, "HIVE_WEB_DIR").map(PathBuf::from),
         })
     }
 
@@ -336,6 +363,8 @@ impl Config {
             display_bridge_url: None,
             display_url: None,
             require_auth: false,
+            auth_report: false,
+            web_dir: None,
         }
     }
 }
@@ -350,6 +379,17 @@ mod tests {
     }
 
     const COMMUNITY: &str = "12345678-1234-4234-8234-123456789abc";
+
+    #[test]
+    fn an_unknown_sign_in_setting_is_an_error_not_open() {
+        let mode = |value: &'static str| auth_mode(&lookup(HashMap::from([("HIVE_REQUIRE_AUTH", value)])));
+        assert_eq!(mode("1"), Ok(AuthMode::Require));
+        assert_eq!(mode("Yes"), Ok(AuthMode::Require));
+        assert_eq!(mode("report"), Ok(AuthMode::Report));
+        assert_eq!(mode("off"), Ok(AuthMode::Open));
+        assert_eq!(auth_mode(&lookup(HashMap::new())), Ok(AuthMode::Open));
+        assert!(mode("enable").is_err());
+    }
 
     #[test]
     fn requires_database_community_and_owner() {

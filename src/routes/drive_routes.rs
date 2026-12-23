@@ -45,7 +45,10 @@ async fn linked_video(
     match state.relay.thread_references_drive_file(&root, &id).await {
         Ok(true) => {}
         Ok(false) => return Err(ApiError::new(404, "no such video in this thread")),
-        Err(error) => return Err(ApiError::new(500, error)),
+        Err(error) => {
+            tracing::error!(%error, "drive link check failed");
+            return Err(ApiError::new(500, "The server had a problem. Its log has the details."));
+        }
     }
     match drive.video(&id).await {
         Ok(Some(video)) => Ok((drive, video)),

@@ -58,6 +58,9 @@ replaced (sections about it only matter when migrating from it); the
 | `POST /api/desktop/stop` | Stop the desktop. Always authenticated: owner session (+ CSRF header) / NIP-98, or a triage device with the `desktop_stop` grant. |
 | `POST /api/desktop/resume` | **Off in production** (`503 resume_unavailable`, nothing is sent; `GET /api/desktop` says `resume_available:false`): the key on buzz is the daemon's `watch` role, which cannot reset. When on: `{epoch, gen}` as the owner last saw them (`epoch` is an opaque string, `gen` a number). Owner only; `409` when stale. |
 
+| `GET /hive/` | The web app, when `HIVE_WEB_DIR` is set. The files are public; its data needs the owner session. |
+| `POST /api/relay/events`, `POST /api/relay/query`, `PUT /api/relay/upload` | For the web app only: passes a request the owner already signed (`x-relay-authorization`) to the configured relay, unchanged. Owner session + CSRF header. hive-api holds no key and signs nothing. |
+
 Out of scope, and answered `405`: creating, editing or archiving agents,
 publishing anything (channel-member changes, reactions, DM opens), and the rest
 of buzz-ui. Restart is the one agent action.
@@ -114,6 +117,8 @@ so an existing env file keeps working. `.env.example` has placeholders.
 | `HIVE_DESKTOP_SSH_USER` | | `hive-desktop` | Remote account whose forced command for this key is `cu-exec --watch`. |
 | `HIVE_DESKTOP_SSH_KEY` | | empty | Absolute path of the dedicated **watch** private key (see the deploy note below). Never an owner key. |
 | `HIVE_DESKTOP_KNOWN_HOSTS` | | empty | Absolute path of a `known_hosts` file pinning the VM's host key (`StrictHostKeyChecking=yes`). |
+| `HIVE_REQUIRE_AUTH` | | off | `1`: every route needs the owner or a paired device, reads included. `report`: nobody is refused, but each program `1` would refuse is logged once. Any other word stops the server. Leaving it off means anyone who can reach the port can read every thread. |
+| `HIVE_WEB_DIR` | | empty | Folder with the built web app (hive-linux-oss, `npm run build:web`), served at `/hive/`. |
 | `HOME` | | | Used for the defaults above and for provider credential files. |
 | `RUST_LOG` | | `info` | Log filter. |
 | `HIVE_API_COMMIT` | | build time only | Stamp the commit into the binary: `HIVE_API_COMMIT=$(git rev-parse HEAD) cargo build --release`. Else `/api/version` reads a `.deployed_commit` file next to the binary. |

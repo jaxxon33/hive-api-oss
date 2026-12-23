@@ -240,15 +240,18 @@ pub async fn load_triage(relay: &dyn RelayData, config: &Config, now: i64) -> Re
     assemble_triage(relay, config, now, rows, now).await
 }
 
-/// GET /api/triage. Relay rows are shared for a few seconds; the store, labels
-/// and the caller's `now` (settle, snooze, waiting) stay per request.
+/// GET /api/triage and the push worker. Relay rows are shared for a few
+/// seconds, unless a change has been seen since they were read (`since`, from
+/// [`crate::changes::ChangeService::data_since`]); the store, labels and the
+/// caller's `now` (settle, snooze, waiting) stay per request.
 pub async fn load_triage_cached(
     relay: &dyn RelayData,
     config: &Config,
     now: i64,
     cache: &FactsCache<TriageRows>,
+    since: i64,
 ) -> Res<TriagePayload> {
-    let hit = cache.get(crate::jstime::now_ms, || relay.triage_rows()).await?;
+    let hit = cache.get_since(since, crate::jstime::now_ms, || relay.triage_rows()).await?;
     assemble_triage(relay, config, now, hit.value, hit.read_at_ms).await
 }
 

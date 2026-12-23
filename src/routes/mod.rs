@@ -12,16 +12,21 @@ mod jobs_routes;
 mod media_routes;
 mod misc;
 mod push_routes;
+mod relay_routes;
 mod titles_routes;
 mod tools_routes;
 mod triage_routes;
+mod web_routes;
 
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use serde::Serialize;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 
+use crate::config::Config;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -78,6 +83,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/push/unregister", post(push_routes::post_unregister))
         .route("/api/push/test", post(push_routes::post_test))
         .route("/api/hosted/{*rest}", axum::routing::any(hosted_routes::proxy))
+        .route("/api/relay/{action}", axum::routing::any(relay_routes::forward))
+        .route("/hive", get(web_routes::redirect))
+        .route("/hive/", get(web_routes::index))
+        .route("/hive/{*path}", get(web_routes::file))
         .route("/api/working-agents", get(misc::get_working_agents))
         .route("/api/channels/{id}/members", get(misc::get_members))
         .layer(axum::middleware::from_fn_with_state(state.clone(), require_auth))
@@ -92,7 +101,12 @@ fn open_path(path: &str) -> bool {
     // signature, and an agent's own key would be refused before the handler
     // could check channel access.
     // A Drive stream's ticket is its credential: players cannot sign requests.
+    // The web app's files hold no data, and `/api/relay/` always checks the
+    // owner session itself, before it reads what may be a large upload.
     path == "/api/version"
+        || path == "/hive"
+        || path.starts_with("/hive/")
+        || path.starts_with("/api/relay/")
         || path == "/api/setup/status"
         || path == "/api/titles"
         || path.starts_with("/api/auth/")
@@ -108,7 +122,8 @@ async fn require_auth(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    if !state.config.require_auth || open_path(request.uri().path()) {
+    let Config { require_auth, auth_report, .. } = *state.config;
+    if !(require_auth || auth_report) || open_path(request.uri().path()) {
         return next.run(request).await;
     }
     let (parts, body) = request.into_parts();
@@ -117,9 +132,29 @@ async fn require_auth(
     };
     let req = guard::Req { headers: &parts.headers, method: &parts.method, uri: &parts.uri, body: &bytes };
     if let crate::auth::gate::WriteAuth::Err { status, error } = guard::authorize_any_reader(&state, &req).await {
-        return fail(status, error);
+        if require_auth {
+            return fail(status, error);
+        }
+        report_refusal(&parts, &error);
     }
     next.run(axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes))).await
+}
+
+/// Most different callers logged in report mode.
+const MAX_REPORTED: usize = 200;
+
+/// Log a caller that `HIVE_REQUIRE_AUTH=1` would refuse, once per route and
+/// program. The query is left out: it can hold a search or a thread id.
+fn report_refusal(parts: &axum::http::request::Parts, error: &str) {
+    static SEEN: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+    let route: String = parts.uri.path().split('/').take(4).collect::<Vec<_>>().join("/").chars().take(80).collect();
+    let agent = parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("none");
+    let caller = (route, agent.chars().take(120).collect::<String>());
+    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if seen.len() >= MAX_REPORTED || !seen.insert(caller.clone()) {
+        return;
+    }
+    tracing::warn!(route = ?caller.0, program = ?caller.1, reason = error, "HIVE_REQUIRE_AUTH=1 would refuse this caller");
 }
 
 /// `Cache-Control: no-store`, as buzz-ui sets on most JSON.
@@ -132,7 +167,13 @@ pub(crate) fn json_no_store<T: Serialize>(status: StatusCode, body: &T) -> Respo
     (status, no_store(), axum::Json(body)).into_response()
 }
 
-/// `jsonError(error, status)`.
+/// `jsonError(error, status)`. The text of a server fault (500) can name
+/// tables, files or addresses, so it goes to the log and the caller gets a
+/// plain sentence.
 pub(crate) fn fail(status: u16, message: impl std::fmt::Display) -> Response {
+    if status == 500 {
+        tracing::error!(error = %crate::error::redact_secret_values(&message.to_string()), "request failed");
+        return ApiError::new(500, "The server had a problem. Its log has the details.").into_response();
+    }
     ApiError::new(status, message).into_response()
 }
