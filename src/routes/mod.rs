@@ -4,6 +4,7 @@
 pub mod api_schema;
 pub mod auth_routes;
 mod desktop_routes;
+mod display_routes;
 mod drive_routes;
 pub mod guard;
 pub mod hosted_routes;
@@ -54,6 +55,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/desktop/frame", get(desktop_routes::get_frame))
         .route("/api/desktop/stop", post(desktop_routes::post_stop))
         .route("/api/desktop/resume", post(desktop_routes::post_resume))
+        .route("/tv", get(display_routes::get_receiver))
+        .route("/api/displays", get(display_routes::get_displays).post(display_routes::post_add))
+        .route("/api/displays/receiver/start", post(display_routes::post_start))
+        .route("/api/displays/receiver/beat", post(display_routes::post_beat))
+        .route("/api/displays/content/{ticket}", get(display_routes::get_content))
+        .route("/api/displays/media/{ticket}", get(display_routes::get_media))
+        .route("/api/displays/{id}/{action}", post(display_routes::post_display))
         .route("/api/jobs", get(jobs_routes::get_jobs))
         .route("/api/jobs/{id}/enabled", post(jobs_routes::post_enabled))
         .route("/api/routines", get(jobs_routes::get_routines))
@@ -103,6 +111,7 @@ fn open_path(path: &str) -> bool {
         || path == "/api/titles"
         || path.starts_with("/api/auth/")
         || path.starts_with(drive_routes::STREAM_PREFIX)
+        || display_routes::open_path(path)
 }
 
 /// `HIVE_REQUIRE_AUTH`: every other route needs the owner or a paired device,

@@ -1,0 +1,69 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hive display</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0d10;color:#e8e6e1;font-family:sans-serif;overflow:hidden}
+iframe{position:absolute;left:0;top:0;border:0;width:100%;height:100%;background:#000}
+#wait{position:absolute;left:0;right:0;top:50%;-webkit-transform:translateY(-50%);transform:translateY(-50%);text-align:center;padding:0 6%}
+#big{font-size:9vw;letter-spacing:.04em;font-weight:bold}
+#small{font-size:2.6vw;opacity:.7;margin-top:1.2em;line-height:1.5}
+</style></head><body>
+<div id="wait"><div id="big"></div><div id="small">Connecting to Hive…</div></div>
+<script>
+// The token is this display's name badge. It can only ask "what should I show?".
+var KEY = "hive-display", token = null, cmd = null, frame = null, ticks = 0, starting = false;
+var big = document.getElementById("big"), small = document.getElementById("small"), wait = document.getElementById("wait");
+try { token = localStorage.getItem(KEY); } catch (e) {}
+function words(a, b) { if (big.textContent !== a) big.textContent = a; if (small.textContent !== b) small.textContent = b; }
+function post(path, body, done) {
+  var x = new XMLHttpRequest();
+  x.open("POST", "/api/displays/receiver/" + path);
+  x.timeout = 8000;
+  x.setRequestHeader("Content-Type", "application/json");
+  if (token) x.setRequestHeader("Authorization", "Display " + token);
+  x.onload = function () { var r = null; try { r = JSON.parse(x.responseText); } catch (e) {} done(x.status, r); };
+  x.onerror = x.ontimeout = function () { done(0, null); };
+  x.send(JSON.stringify(body));
+}
+function start() {
+  if (starting) return;
+  starting = true; token = null;
+  post("start", {}, function (status, r) {
+    starting = false;
+    if (status !== 200 || !r) return;
+    token = r.token;
+    try { localStorage.setItem(KEY, token); } catch (e) {}
+    beat();
+  });
+}
+function clear() { if (frame) { document.body.removeChild(frame); frame = null; } cmd = null; ticks = 0; wait.style.display = ""; }
+function open(r) {
+  clear();
+  cmd = r.cmd;
+  frame = document.createElement("iframe");
+  frame.setAttribute("allow", "autoplay; fullscreen; encrypted-media");
+  // A page from outside Hive may run, but not take over the display.
+  if (r.foreign) frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-presentation");
+  frame.src = r.foreign ? r.url : r.url + "#cmd=" + cmd;
+  document.body.appendChild(frame);
+  wait.style.display = "none";
+}
+function clock() { var d = new Date(), m = d.getMinutes(); return d.getHours() + ":" + (m < 10 ? "0" : "") + m; }
+function beat() {
+  if (!token) return start();
+  post("beat", {cmd: cmd, ticks: ticks, secure: location.protocol === "https:"}, function (status, r) {
+    if (status === 401) { clear(); return start(); }
+    if (status !== 200 || !r) { if (!frame) words("", "Can't reach Hive. Trying again…"); return; }
+    if (r.status === "pending") return words(r.code.slice(0, 4) + "-" + r.code.slice(4), "In Hive, open TVs, choose Add a display and enter this code.");
+    if (!r.cmd) { if (frame) clear(); return words(clock(), r.name + " is ready. Choose Show on TV in Hive."); }
+    if (r.cmd !== cmd) open(r);
+  });
+}
+window.addEventListener("message", function (e) {
+  var d = e.data;
+  if (frame && e.source === frame.contentWindow && e.origin === location.origin && d && d.cmd === cmd && ++ticks === 1) beat(); // say so at once
+});
+// Tablets: keep the screen on where the browser allows it.
+function awake() { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request("screen")["catch"](function () {}); }
+document.addEventListener("visibilitychange", awake); awake();
+beat(); setInterval(beat, 3000);
+</script></body></html>

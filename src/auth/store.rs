@@ -70,6 +70,10 @@ pub struct DeviceRecord {
     /// honoured for triage-scope devices.
     #[serde(default, skip_serializing_if = "is_false")]
     pub desktop_stop: bool,
+    /// Owner-granted: may show things on displays and turn them off. Default
+    /// off; only honoured for triage-scope devices.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub displays: bool,
 }
 
 /// An approval waiting to be collected by the device.
@@ -219,6 +223,7 @@ pub fn parse_auth_store(raw: &Value) -> Res<AuthStore> {
                 created_at: text(value.get("createdAt")),
                 desktop_view: flag(value.get("desktopView")),
                 desktop_stop: flag(value.get("desktopStop")),
+                displays: flag(value.get("displays")),
             },
         );
     }

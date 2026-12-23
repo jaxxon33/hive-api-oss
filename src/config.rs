@@ -76,6 +76,12 @@ pub struct Config {
     /// Set when only some of the desktop variables are present (the feature
     /// stays off); `main` logs it.
     pub desktop_warning: Option<String>,
+    /// `HIVE_DISPLAY_BRIDGE_URL`: the optional service that turns TVs on and off
+    /// (see `docs/DISPLAYS.md`).
+    pub display_bridge_url: Option<String>,
+    /// `HIVE_DISPLAY_URL`: the address people open on a new display, when it is
+    /// not the first public origin followed by `/tv`.
+    pub display_url: Option<String>,
     /// HTTPS origin of the worker-side owner control service. Public metadata
     /// only: hive-api never proxies its cookies, pictures or typed input.
     pub desktop_control_origin: Option<String>,
@@ -191,6 +197,12 @@ fn desktop(lookup: &dyn Fn(&str) -> Option<String>) -> Res<(Option<crate::deskto
     Ok((Some(settings), None))
 }
 
+/// A bad bridge address stops the start, like the other settings.
+fn display_bridge(lookup: &dyn Fn(&str) -> Option<String>) -> Res<Option<String>> {
+    let Some(url) = nonempty(lookup, "HIVE_DISPLAY_BRIDGE_URL") else { return Ok(None) };
+    crate::displays::Bridge::new(&url).map(|_| Some(url))
+}
+
 fn first(lookup: &dyn Fn(&str) -> Option<String>, names: &[&str]) -> Option<String> {
     names.iter().find_map(|name| nonempty(lookup, name))
 }
@@ -288,6 +300,8 @@ impl Config {
             desktop,
             desktop_warning,
             desktop_control_origin: desktop_control_origin(lookup)?,
+            display_bridge_url: display_bridge(lookup)?,
+            display_url: nonempty(lookup, "HIVE_DISPLAY_URL"),
             require_auth: auth_mode == AuthMode::Require,
             auth_report: auth_mode == AuthMode::Report,
             web_dir: nonempty(lookup, "HIVE_WEB_DIR").map(PathBuf::from),
@@ -346,6 +360,8 @@ impl Config {
             desktop: None,
             desktop_warning: None,
             desktop_control_origin: None,
+            display_bridge_url: None,
+            display_url: None,
             require_auth: false,
             auth_report: false,
             web_dir: None,

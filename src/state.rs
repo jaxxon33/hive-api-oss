@@ -28,6 +28,8 @@ pub struct AppState {
     pub push: Arc<crate::push::PushService>,
     /// Agent desktop live view; off unless configured.
     pub desktop: crate::desktop::DesktopService,
+    /// TVs and other displays.
+    pub displays: Arc<crate::displays::Displays>,
     /// Explicit recurring jobs, disabled without an inventory.
     pub jobs: crate::jobs::JobsService,
     /// systemd user units (agent state and restarts).
@@ -45,7 +47,9 @@ pub struct AppState {
 impl AppState {
     /// Assemble state from its parts.
     pub fn new(config: Config, relay: Arc<dyn RelayData>) -> Self {
+        let displays = crate::displays::Displays::from_config(&config);
         Self {
+            displays: Arc::new(displays),
             config: Arc::new(config),
             relay,
             usage: Arc::new(UsageService::new()),

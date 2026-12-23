@@ -635,6 +635,7 @@ fn desktop_store(session: &str, devices: &[(&str, DeviceScope, bool, bool)]) -> 
                 created_at: iso_ms(0),
                 desktop_view: *view,
                 desktop_stop: *stop,
+                displays: false,
             },
         );
     }

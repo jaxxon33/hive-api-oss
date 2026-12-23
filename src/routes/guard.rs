@@ -9,8 +9,8 @@
 use axum::http::{HeaderMap, Method, Uri};
 
 use crate::auth::gate::{
-    authorization_values, authorize_desktop_read, authorize_desktop_stop, authorize_owner_write, device_for,
-    has_bearer, has_device_scheme, has_nostr_scheme, read_device_token, WriteAuth, WriteNeed,
+    authorization_values, authorize_desktop_read, authorize_desktop_stop, authorize_display_use, authorize_owner_write,
+    device_for, has_bearer, has_device_scheme, has_nostr_scheme, read_device_token, WriteAuth, WriteNeed,
 };
 use crate::auth::nip98::{
     consume_nip98_event, decode_nostr_header, verify_caller_request, verify_request_event, RequestFacts,
@@ -152,6 +152,17 @@ pub async fn authorize_desktop_view(state: &AppState, req: &Req<'_>) -> WriteAut
 /// off): owner session + CSRF, NIP-98 owner, or a device with `desktop_stop`.
 pub async fn authorize_desktop_stop_request(state: &AppState, req: &Req<'_>) -> WriteAuth {
     desktop_gate(state, req, authorize_desktop_stop).await
+}
+
+/// Gate for using displays: owner session, NIP-98 owner, or a triage device
+/// with the `displays` grant. Reads count too: they say what is on each TV.
+pub async fn authorize_displays(state: &AppState, req: &Req<'_>) -> WriteAuth {
+    let gate: fn(&HeaderMap, &crate::auth::store::AuthStore, i64) -> WriteAuth = if req.method == Method::GET {
+        |headers, store, now| authorize_display_use(headers, store, false, now)
+    } else {
+        |headers, store, now| authorize_display_use(headers, store, true, now)
+    };
+    desktop_gate(state, req, gate).await
 }
 
 /// A NIP-98 signature from any pubkey, consumed so it cannot be replayed.

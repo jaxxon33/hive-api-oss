@@ -78,14 +78,14 @@ pub fn normalize_user_code(raw: &str) -> Res<String> {
     Ok(code)
 }
 
-fn new_user_code() -> String {
+pub(crate) fn new_user_code() -> String {
     random_bytes::<8>()
         .iter()
         .map(|byte| char::from(USER_CODE_ALPHABET[usize::from(*byte) % USER_CODE_ALPHABET.len()]))
         .collect()
 }
 
-fn clean_label(raw: &str) -> String {
+pub(crate) fn clean_label(raw: &str) -> String {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"[^\p{L}\p{N} ()'._-]").ok());
     let stripped = match re {
@@ -197,6 +197,7 @@ pub async fn poll_pairing(device_code: &str, file: &Path, now: i64) -> Res<PollR
                 created_at: iso_ms(now),
                 desktop_view: approved.desktop_view,
                 desktop_stop: approved.desktop_stop,
+                displays: false,
             },
         );
         Ok((current, PollResult::Approved { token, scope: approved.scope, label: record.label }))
@@ -240,6 +241,24 @@ pub async fn set_desktop_grants(id: &str, grants: DesktopGrants, file: &Path, no
             grants.check(record.scope)?;
             record.desktop_view = grants.view;
             record.desktop_stop = grants.stop;
+            found = true;
+        }
+        Ok((current, found))
+    })
+    .await
+}
+
+/// Let a paired device use displays, or stop it (owner only; the caller
+/// checked). Returns false when no such device exists.
+pub async fn set_display_grant(id: &str, allowed: bool, file: &Path, now: i64) -> Res<bool> {
+    let id = id.to_string();
+    mutate_auth(file, now, move |mut current| {
+        let mut found = false;
+        for record in current.devices.values_mut().filter(|record| record.id == id) {
+            if allowed && record.scope != DeviceScope::Triage {
+                return Err(Error::new("displays needs a triage-scope device"));
+            }
+            record.displays = allowed;
             found = true;
         }
         Ok((current, found))

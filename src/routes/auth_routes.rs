@@ -11,7 +11,7 @@ use super::{fail, json_no_store};
 use crate::auth::gate::{device_for, read_device_token, WriteAuth, WriteNeed};
 use crate::auth::pairing::{
     approve_pairing, list_devices, normalize_user_code, pending_pairing, poll_pairing, revoke_device,
-    set_desktop_grants, start_pairing, DesktopGrants,
+    set_desktop_grants, set_display_grant, start_pairing, DesktopGrants,
 };
 use crate::auth::session::{
     cleared_session_cookie, create_session, end_session, read_cookie, same_origin_write, session_cookie, session_valid,
@@ -41,9 +41,15 @@ pub async fn get_device(State(state): State<AppState>, headers: HeaderMap) -> Re
     };
     let token = read_device_token(&headers);
     match device_for(&store, token.as_deref()) {
-        Some(device) => {
-            json_no_store(StatusCode::OK, &json!({ "paired": true, "scope": device.scope, "label": device.label }))
-        }
+        Some(device) => json_no_store(
+            StatusCode::OK,
+            &json!({ "paired": true,
+                "id": device.id,
+                "scope": device.scope,
+                "label": device.label,
+                "displays": device.displays,
+            }),
+        ),
         None => json_no_store(StatusCode::OK, &json!({ "paired": false })),
     }
 }
@@ -144,6 +150,7 @@ pub async fn get_devices(
             if let Some(map) = value.as_object_mut() {
                 map.insert("desktopView".into(), device.desktop_view.into());
                 map.insert("desktopStop".into(), device.desktop_stop.into());
+                map.insert("displays".into(), device.displays.into());
             }
             value
         })
@@ -199,6 +206,17 @@ pub async fn post_devices(
                 Err(message) => return fail(400, message),
             };
             match set_desktop_grants(&id, grants, &file, now).await {
+                Ok(true) => json_no_store(StatusCode::OK, &json!({ "updated": true })),
+                Ok(false) => fail(404, "no such device"),
+                Err(error) => fail(400, error),
+            }
+        }
+        Some("set-displays") => {
+            let id = js_string(body.get("id"));
+            let Some(allowed) = body.get("displays").and_then(Value::as_bool) else {
+                return fail(400, "displays must be true or false");
+            };
+            match set_display_grant(&id, allowed, &file, now).await {
                 Ok(true) => json_no_store(StatusCode::OK, &json!({ "updated": true })),
                 Ok(false) => fail(404, "no such device"),
                 Err(error) => fail(400, error),
