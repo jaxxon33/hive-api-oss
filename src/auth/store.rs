@@ -280,13 +280,16 @@ pub fn prune_auth(store: &AuthStore, now: i64) -> AuthStore {
 }
 
 /// Prune, apply `update` and persist, all under the in-process writer lock.
-/// A failing `update` writes nothing.
+/// A failing `update` writes nothing, and neither does one that changes
+/// nothing (an unauthenticated pairing poll must not cost a disk sync).
 pub async fn mutate_auth<T>(path: &Path, now: i64, update: impl FnOnce(AuthStore) -> Res<(AuthStore, T)>) -> Res<T> {
     let lock = lock_for(path);
     let _guard = lock.lock().await;
-    let current = prune_auth(&read_auth_store(path).await?, now);
-    let (store, result) = update(current)?;
-    write_json_atomic(path, &store).await?;
+    let before = read_auth_store(path).await?;
+    let (store, result) = update(prune_auth(&before, now))?;
+    if store != before {
+        write_json_atomic(path, &store).await?;
+    }
     Ok(result)
 }
 

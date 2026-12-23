@@ -20,7 +20,8 @@ pub struct Cached<T> {
 /// wait and then reuse the stored value instead of starting a second load.
 pub struct FactsCache<T> {
     ttl_ms: i64,
-    inner: Mutex<Option<(T, i64)>>,
+    /// The value, when its load finished, and when it began.
+    inner: Mutex<Option<(T, i64, i64)>>,
 }
 
 impl<T: Clone> FactsCache<T> {
@@ -38,16 +39,29 @@ impl<T: Clone> FactsCache<T> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, E>>,
     {
+        self.get_since(i64::MIN, &mut clock, load).await
+    }
+
+    /// Like [`Self::get`], but a cached value also has to come from a load
+    /// that began at or after `since`, the moment a change was known. So a
+    /// refresh for a new message never gets rows from before it, and every
+    /// caller refreshing for the same change shares one load.
+    pub async fn get_since<C, F, Fut, E>(&self, since: i64, mut clock: C, load: F) -> Result<Cached<T>, E>
+    where
+        C: FnMut() -> i64,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+    {
         let mut guard = self.inner.lock().await;
         let start = clock();
-        if let Some((value, read_at)) = guard.as_ref() {
-            if start.saturating_sub(*read_at) < self.ttl_ms {
+        if let Some((value, read_at, began)) = guard.as_ref() {
+            if start.saturating_sub(*read_at) < self.ttl_ms && *began >= since {
                 return Ok(Cached { value: value.clone(), read_at_ms: *read_at });
             }
         }
         let value = load().await?;
         let read_at_ms = clock();
-        *guard = Some((value.clone(), read_at_ms));
+        *guard = Some((value.clone(), read_at_ms, start));
         Ok(Cached { value, read_at_ms })
     }
 }
@@ -152,6 +166,18 @@ mod tests {
         assert_eq!(b.value, 7);
         assert_eq!(a.read_at_ms, 0);
         assert_eq!(b.read_at_ms, 0);
+    }
+
+    #[tokio::test]
+    async fn a_known_change_only_accepts_a_load_that_began_after_it() {
+        let cache = FactsCache::<u32>::new(5_000);
+        cache.get(|| 100, || async { Ok::<_, String>(1) }).await.unwrap();
+        // The change was seen at 101: the load that began at 100 may have missed it.
+        let fresh = cache.get_since(101, || 200, || async { Ok::<_, String>(2) }).await.unwrap();
+        assert_eq!(fresh.value, 2);
+        // Another caller for the same change shares that load.
+        let shared = cache.get_since(150, || 300, || async { Ok::<_, String>(3) }).await.unwrap();
+        assert_eq!(shared.value, 2);
     }
 
     #[tokio::test]
