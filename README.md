@@ -52,6 +52,7 @@ replaced (sections about it only matter when migrating from it); the
 | `GET /api/dms?participants=<hex>,…` | `{channelId, hidden}`: the DM a kind-41010 for the owner plus those 1–8 pubkeys would open, found the way the relay finds it (`participant_hash` = SHA-256 of the sorted raw keys; undeleted, type `dm`). `channelId` is null when none; `hidden` is true when the owner hid it, and only publishing the 41010 un-hides it, so always publish before opening. `400` for none, more than 8, duplicates, bad hex, or the owner. A replayed open answers `duplicate:` without the id, so look the id up here. Same auth as `/api/people`. |
 
 | `GET /api/desktop` | Agent desktop state: `{enabled, state, holder, epoch, gen, frame_age_ms, status_age_ms, display, persist_ok, uncontained, …}`; `{enabled:false}` when the feature is not configured. Owner session / NIP-98, or a device with the `desktop_view` grant. |
+| `GET /tv`, `/api/displays*` | Show a picture, Drive video or web page on a TV: adding displays by code, sending, state, stop and off. See [Displays](docs/DISPLAYS.md). |
 | `control_origin` on desktop state | Optional `HIVE_DESKTOP_CONTROL_ORIGIN`: HTTPS origin of the trusted worker's private owner-control page. Metadata only; clients sign a launch request directly to the worker. hive-api never proxies private keystrokes/cookies or gains owner daemon authority. |
 | `GET /api/desktop/frame` | `image/jpeg`, or `204` when there is no frame. `Cache-Control: no-store`; identity in `X-Desktop-Epoch`, `-Gen`, `-Display`, `-Captured-At`, `-State`, `-Frame-Age-Ms`. Same read auth. See [Desktop live view](#desktop-live-view). |
 | `POST /api/desktop/stop` | Stop the desktop. Always authenticated: owner session (+ CSRF header) / NIP-98, or a triage device with the `desktop_stop` grant. |
@@ -107,6 +108,8 @@ so an existing env file keeps working. `.env.example` has placeholders.
 | `HIVE_AGENTS_DIR` | `BUZZ_AGENTS_DIR` | `$HOME/.config/buzz-agents` | Agent env files. |
 | `HIVE_UI_BASE_URL` | `UI_BASE_URL` | empty | Host-activity service for `/api/gx10/system`. |
 | `HIVE_OPENAI_COMPAT_BASE_URL` | `OPENAI_COMPAT_BASE_URL` | empty | Base URL shown for local agents without their own. |
+| `HIVE_DISPLAY_URL` | | first public origin + `/tv` | The address to open on a new display, when TVs reach Hive somewhere else. See [Displays](docs/DISPLAYS.md). |
+| `HIVE_DISPLAY_BRIDGE_URL` | | empty | Origin of the optional service that turns TVs on and off. |
 | `HIVE_DESKTOP_SSH_HOST` | | empty | Desktop live view: the VM running the browser-broker desktop daemon. The feature is **off unless host, key and known-hosts are all set** (a partial set logs a warning). |
 | `HIVE_DESKTOP_SSH_USER` | | `hive-desktop` | Remote account whose forced command for this key is `cu-exec --watch`. |
 | `HIVE_DESKTOP_SSH_KEY` | | empty | Absolute path of the dedicated **watch** private key (see the deploy note below). Never an owner key. |
@@ -247,6 +250,10 @@ devices only). Set them at approval (`{action:"approve", …, desktopView, deskt
 or later with `{action:"set-desktop", id, desktopView, desktopStop}` on
 `POST /api/auth/devices` (owner only). Existing devices load with both off, so
 no pairing is widened silently. `GET /api/auth/devices` lists both flags.
+
+A third flag, `displays` (use TVs; triage-scope only), works the same way with
+`{action:"set-displays", id, displays}`. `GET /api/auth/device` tells a device its
+own `id` and whether it has it.
 
 ### Native owner auth
 

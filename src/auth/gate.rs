@@ -89,6 +89,18 @@ pub fn read_device_token(headers: &HeaderMap) -> Option<String> {
     ok.then(|| token.to_lowercase())
 }
 
+/// `Authorization: Display <64 hex>` from a TV showing `/tv`, if well-formed.
+/// It is good for the display's own calls only, never for anything else.
+pub fn read_display_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
+    if !scheme_is(value, "display") {
+        return None;
+    }
+    let token = value[7..].trim_start();
+    let ok = token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit());
+    ok.then(|| token.to_lowercase())
+}
+
 /// The bearer token (64 hex) from the `Authorization` header, if well-formed.
 pub fn read_bearer_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
@@ -208,4 +220,36 @@ pub fn authorize_desktop_stop(headers: &HeaderMap, store: &AuthStore, now: i64) 
         return WriteAuth::Ok { owner: true, device: None };
     }
     WriteAuth::refuse(401, "sign in to stop the desktop")
+}
+
+/// Gate for using displays (list, show, stop, off): the signed-in owner
+/// (cookie, plus the CSRF header on writes), or a triage-scope device the owner
+/// granted `displays`. Always authenticated: the list says what is on each TV.
+/// (NIP-98 is the caller's.)
+pub fn authorize_display_use(headers: &HeaderMap, store: &AuthStore, write: bool, now: i64) -> WriteAuth {
+    if has_bearer(headers) {
+        return WriteAuth::refuse(403, "proposal credentials cannot use displays");
+    }
+    if write && !same_origin_write(headers) {
+        return WriteAuth::refuse(403, "cross-site display write refused");
+    }
+    if has_device_scheme(headers) {
+        if device_mixed_with_other_credentials(headers) {
+            return WriteAuth::refuse(403, "send exactly one credential");
+        }
+        let Some(device) = device_for(store, read_device_token(headers).as_deref()) else {
+            return WriteAuth::refuse(401, "this device is not paired (or was revoked)");
+        };
+        if device.scope != DeviceScope::Triage {
+            return WriteAuth::refuse(403, "this device is view-only");
+        }
+        if !device.displays {
+            return WriteAuth::refuse(403, "this device may not use TVs yet");
+        }
+        return WriteAuth::Ok { owner: false, device: Some(device) };
+    }
+    if session_valid(store, read_cookie(headers).as_deref(), now) {
+        return WriteAuth::Ok { owner: true, device: None };
+    }
+    WriteAuth::refuse(401, "sign in or pair this device to use TVs")
 }

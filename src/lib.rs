@@ -14,6 +14,7 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod desktop;
+pub mod displays;
 pub mod drive;
 pub mod env_file;
 pub mod error;

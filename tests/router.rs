@@ -526,7 +526,9 @@ async fn device_scopes_view_versus_triage() {
     assert_eq!(no_csrf.status, StatusCode::FORBIDDEN);
     // GET /api/auth/device describes the token.
     let me = get(&h.app, "/api/auth/device", &[("authorization", &triage_auth)]).await;
-    assert_json(&me.json(), &json!({"paired": true, "scope": "triage", "label": "TV"}));
+    let me = me.json();
+    assert_eq!(me["id"].as_str().map(str::len), Some(36));
+    assert_json(&me, &json!({"paired": true, "id": me["id"], "scope": "triage", "label": "TV", "displays": false}));
     let unknown = get(&h.app, "/api/auth/device", &[("authorization", &format!("Device {}", "9".repeat(64)))]).await;
     assert_json(&unknown.json(), &json!({"paired": false}));
 }

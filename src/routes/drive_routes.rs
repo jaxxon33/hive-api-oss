@@ -113,7 +113,12 @@ pub async fn get_stream(State(state): State<AppState>, headers: HeaderMap, Path(
         return fail(404, "this video link has expired");
     };
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(single_range);
-    let upstream = match drive.open(&id, range).await {
+    stream(&drive, &id, &mime_type, range).await
+}
+
+/// Pass a file, or part of it, on to a player whose right to it was checked.
+pub(super) async fn stream(drive: &Drive, id: &str, mime_type: &str, range: Option<&str>) -> Response {
+    let upstream = match drive.open(id, range).await {
         Ok(response) => response,
         Err(error) => return fail(502, error),
     };
