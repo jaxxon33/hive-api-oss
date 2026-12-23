@@ -60,7 +60,7 @@ function beat() {
 }
 window.addEventListener("message", function (e) {
   var d = e.data;
-  if (frame && e.source === frame.contentWindow && e.origin === location.origin && d && d.cmd === cmd) ticks++;
+  if (frame && e.source === frame.contentWindow && e.origin === location.origin && d && d.cmd === cmd && ++ticks === 1) beat(); // say so at once
 });
 // Tablets: keep the screen on where the browser allows it.
 function awake() { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request("screen")["catch"](function () {}); }

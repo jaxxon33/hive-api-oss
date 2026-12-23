@@ -146,6 +146,10 @@ async fn sending_something_else_ends_the_last_ticket() {
     owner(&h, &app, &show, json!({ "url": picture(), "root": id(1) })).await;
     let first = beat(&app, &token, json!({})).await.json()["url"].as_str().expect("url").replace("content", "media");
     assert_eq!(get(&app, &first, &[]).await.status, StatusCode::OK);
+    // A picture that loads fast is confirmed by the first report about it.
+    let cmd = beat(&app, &token, json!({})).await.json()["cmd"].clone();
+    beat(&app, &token, json!({ "cmd": cmd, "ticks": 1 })).await;
+    assert_eq!(list(&h, &app).await["displays"][0]["state"], "displayed");
     owner(&h, &app, &show, json!({ "url": "https://status.example.test/wall" })).await;
     assert_eq!(get(&app, &first, &[]).await.status, StatusCode::NOT_FOUND);
     let told = beat(&app, &token, json!({})).await.json();

@@ -384,7 +384,7 @@ impl Displays {
             runtime.current = None;
         }
         let last = &mut runtime.beat;
-        let ticked = last.cmd == body.cmd && body.ticks > last.ticks;
+        let ticked = body.ticks > if last.cmd == body.cmd { last.ticks } else { 0 };
         last.ticked_at = match (ticked, last.cmd == body.cmd) {
             (true, _) => Some(now),
             (false, true) => last.ticked_at,
