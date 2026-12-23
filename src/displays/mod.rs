@@ -39,6 +39,8 @@ const TICKET_MS: i64 = 12 * 60 * 60_000;
 const ALIVE_MS: i64 = 12_000;
 /// How long "Sending" lasts before Hive admits it cannot confirm.
 const SENDING_MS: i64 = 60_000;
+/// How long a TV that was just woken gets to open the receiver and call in.
+const OPENING_MS: i64 = 20_000;
 /// Prefix of bridge display ids, so they never clash with paired ones.
 const BRIDGE_PREFIX: &str = "bridge-";
 
@@ -197,6 +199,8 @@ struct Runtime {
     current: Option<Current>,
     beat: Beat,
     waking: bool,
+    /// When the bridge last finished waking it.
+    woke_at: Option<i64>,
     turning_off: bool,
     /// Why the last wake or off did not work.
     problem: Option<String>,
@@ -606,8 +610,9 @@ impl Displays {
                 let mut live = this.live();
                 let runtime = live.runtime.entry(id).or_default();
                 runtime.waking = false;
-                if let Err(error) = result {
-                    runtime.problem = Some(error.0);
+                match result {
+                    Ok(()) => runtime.woke_at = Some(now_ms()),
+                    Err(error) => runtime.problem = Some(error.0),
                 }
             });
         }
@@ -665,7 +670,7 @@ impl Displays {
             let runtime = live.runtime.entry(id).or_default();
             runtime.turning_off = false;
             match result {
-                Ok(()) => runtime.current = None,
+                Ok(()) => (runtime.current, runtime.woke_at) = (None, None),
                 Err(error) => runtime.problem = Some(error.0),
             }
         });
@@ -728,7 +733,9 @@ fn bridge_state(runtime: &Runtime, status: &BridgeStatus, now: i64) -> (DisplayS
     match &runtime.current {
         // `cmd` is empty while the bridge is being told.
         Some(current) if current.cmd.is_empty() || Some(&current.cmd) == status.cmd.as_ref() => {
-            if status.tv_alive || runtime.waking || current.cmd.is_empty() {
+            // The bridge answers once the receiver is told to open, a few seconds before it calls in.
+            let opening = runtime.waking || runtime.woke_at.is_some_and(|at| now - at < OPENING_MS);
+            if status.tv_alive || opening || current.cmd.is_empty() {
                 let state = sent_state(current, status.receiver_on_cmd, status.confirmed, now);
                 (state, Some(current.showing()))
             } else {

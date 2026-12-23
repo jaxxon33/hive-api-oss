@@ -273,6 +273,8 @@ struct Tv {
     alive: bool,
     confirmed: bool,
     refuse_off: bool,
+    /// The receiver takes a while to call in after a wake.
+    slow_receiver: bool,
 }
 type Shared = Arc<Mutex<Tv>>;
 
@@ -314,7 +316,7 @@ async fn bridge() -> (String, Shared) {
             route_post(|State(tv): State<Shared>| async move {
                 let mut tv = tv.lock().expect("lock");
                 tv.calls.push("wake".into());
-                tv.alive = true;
+                tv.alive = !tv.slow_receiver;
                 axum::Json(json!({ "ok": true }))
             }),
         )
@@ -392,6 +394,24 @@ async fn a_bridge_tv_wakes_shows_and_turns_off() {
     assert_eq!(wait_for(&h, &app, "offline").await["detail"], "Off");
     assert_eq!(get(&app, path, &[]).await.status, StatusCode::OK);
     assert!(!String::from_utf8(get(&app, path, &[]).await.bytes).expect("html").contains("<img"), "ticket over");
+}
+
+#[tokio::test]
+async fn a_woken_tv_stays_sending_until_its_receiver_calls_in() {
+    let (base, tv) = bridge().await;
+    let (h, app) = setup(Some(&base), true);
+    tv.lock().expect("lock").slow_receiver = true;
+    let show = "/api/displays/bridge-lounge/show";
+    assert_eq!(owner(&h, &app, show, json!({ "url": picture(), "root": id(1) })).await.status, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(tv.lock().expect("lock").calls.last().map(String::as_str), Some("wake"));
+    let entry = list(&h, &app).await["displays"][0].clone();
+    assert_eq!((&entry["state"], &entry["showing"]["title"]), (&json!("sending"), &json!("a picture")));
+    {
+        let mut tv = tv.lock().expect("lock");
+        (tv.alive, tv.confirmed) = (true, true);
+    }
+    assert_eq!(wait_for(&h, &app, "displayed").await["detail"], "Displayed: a picture");
 }
 
 #[tokio::test]
