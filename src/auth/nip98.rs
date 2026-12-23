@@ -112,7 +112,9 @@ pub fn parse_signed_event(raw: &Value) -> Res<SignedEvent> {
 }
 
 fn assert_recent(event: &SignedEvent, window_secs: i64, now_ms: i64) -> Res<()> {
-    if (now_ms / 1000 - event.created_at).abs() > window_secs {
+    // `i64::MIN.abs()` panics, and a signed event can carry any i64 timestamp.
+    let delta = (now_ms / 1000).checked_sub(event.created_at).and_then(i64::checked_abs);
+    if delta.is_none_or(|secs| secs > window_secs) {
         return Err(Error::new(format!("event timestamp is outside ±{window_secs}s")));
     }
     Ok(())
@@ -131,11 +133,11 @@ pub fn verify_login_event(raw: &Value, owner_pubkey: &str, allowed_urls: &[Strin
     }
     assert_recent(&event, LOGIN_WINDOW_SECS, now_ms)?;
     let urls = event.tag_values("u");
-    if urls.len() != 1 || !allowed_urls.iter().any(|allowed| allowed == urls[0]) {
+    if event.tag_count("u") != 1 || urls.len() != 1 || !allowed_urls.iter().any(|allowed| allowed == urls[0]) {
         return Err(Error::new(format!("sign-in u tag must be {}", allowed_urls.join(" or "))));
     }
     let methods = event.tag_values("method");
-    if methods.len() != 1 || !methods[0].eq_ignore_ascii_case("POST") {
+    if event.tag_count("method") != 1 || methods.len() != 1 || !methods[0].eq_ignore_ascii_case("POST") {
         return Err(Error::new("sign-in method tag must be POST"));
     }
     Ok(event)
@@ -230,8 +232,8 @@ pub fn verify_caller_request(
 /// after first use: a future-dated event stays fresh for longer than that.
 /// Two extra seconds cover the second-granularity check and clock rounding.
 pub fn replay_entry_expiry_ms(created_at: i64, now_ms: i64) -> i64 {
-    let after_first_use = now_ms + 2 * LOGIN_WINDOW_SECS * 1000;
-    let after_freshness = (created_at + LOGIN_WINDOW_SECS + 2) * 1000;
+    let after_first_use = now_ms.saturating_add(2 * LOGIN_WINDOW_SECS * 1000);
+    let after_freshness = created_at.saturating_add(LOGIN_WINDOW_SECS).saturating_add(2).saturating_mul(1000);
     after_first_use.max(after_freshness)
 }
 
@@ -248,4 +250,31 @@ pub async fn consume_nip98_event(event_id: &str, created_at: i64, file: &Path, n
         Ok((current, ()))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(created_at: i64) -> SignedEvent {
+        SignedEvent {
+            id: "00".repeat(32),
+            pubkey: "11".repeat(32),
+            created_at,
+            kind: 27235,
+            tags: Vec::new(),
+            content: String::new(),
+            sig: "22".repeat(64),
+        }
+    }
+
+    #[test]
+    fn recent_check_rejects_overflowing_timestamps() {
+        let now = 1_800_000_000_000;
+        assert!(assert_recent(&event(i64::MIN), LOGIN_WINDOW_SECS, now).is_err());
+        assert!(assert_recent(&event(i64::MAX), LOGIN_WINDOW_SECS, now).is_err());
+        assert!(assert_recent(&event(now / 1000), LOGIN_WINDOW_SECS, now).is_ok());
+        assert!(assert_recent(&event(now / 1000 - LOGIN_WINDOW_SECS), LOGIN_WINDOW_SECS, now).is_ok());
+        assert!(assert_recent(&event(now / 1000 - LOGIN_WINDOW_SECS - 1), LOGIN_WINDOW_SECS, now).is_err());
+    }
 }

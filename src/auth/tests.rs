@@ -95,6 +95,36 @@ fn sign_in_accepts_only_a_fresh_owner_signed_nip98_event_for_the_login_path() {
         assert!(err_of(ok(&login(&owner, Login { u, ..Login::default() }))).contains("u tag"), "{u}");
     }
     assert!(err_of(ok(&login(&owner, Login { method: "GET", ..Login::default() }))).contains("method"));
+    // Extra u / method tags, including empty ones, are refused the same way
+    // per-request NIP-98 refuses them.
+    let two_u = signed(
+        &owner,
+        27235,
+        &[
+            vec!["u", "https://hive.example.test:3100/api/auth/session"],
+            vec!["u", "https://hive.example.test:3100/api/auth/session"],
+            vec!["method", "POST"],
+        ],
+        now_secs(),
+        "",
+    );
+    assert!(err_of(ok(&two_u)).contains("u tag"));
+    let empty_u = signed(
+        &owner,
+        27235,
+        &[vec!["u", "https://hive.example.test:3100/api/auth/session"], vec!["u", ""], vec!["method", "POST"]],
+        now_secs(),
+        "",
+    );
+    assert!(err_of(ok(&empty_u)).contains("u tag"));
+    let two_method = signed(
+        &owner,
+        27235,
+        &[vec!["u", "https://hive.example.test:3100/api/auth/session"], vec!["method", "POST"], vec!["method", "POST"]],
+        now_secs(),
+        "",
+    );
+    assert!(err_of(ok(&two_method)).contains("method"));
     let old = Login { created_at: now_secs() - 600, ..Login::default() };
     assert!(err_of(ok(&login(&owner, old))).contains("outside"));
     let mut tampered = login(&owner, Login::default());
@@ -441,6 +471,22 @@ fn nip98_rejects_stale_and_future_events_but_allows_the_60_second_window() {
         let at = (now_secs() as i64 - skew) as u64;
         assert!(verify(&nip98(&owner, DEVICES_URL, "GET", None, at), &owner, &get_req()).is_ok(), "{skew}");
     }
+}
+
+#[test]
+fn nip98_extreme_timestamps_are_rejected_without_overflow() {
+    let owner = Keys::generate();
+    // A JSON created_at of i64::MIN used to panic in `(now - created_at).abs()`.
+    // Whether the signature check or the window check fires first, the call
+    // must return an error.
+    for created in [i64::MIN, i64::MIN + 1, i64::MAX, 0] {
+        let mut event = nip98(&owner, DEVICES_URL, "GET", None, now_secs());
+        event["created_at"] = json!(created);
+        let err = verify(&event, &owner, &get_req()).expect_err("extreme timestamp");
+        assert!(!err.is_empty(), "{created}: {err}");
+    }
+    assert_eq!(replay_entry_expiry_ms(i64::MAX, i64::MAX), i64::MAX);
+    assert!(replay_entry_expiry_ms(i64::MIN, 0) > 0);
 }
 
 #[test]
