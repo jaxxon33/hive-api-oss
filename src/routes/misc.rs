@@ -111,7 +111,8 @@ pub async fn get_agent_tiles(State(state): State<AppState>) -> Response {
 pub async fn get_members(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match list_channel_members(state.relay.as_ref(), &state.config, &id).await {
         Ok(members) => (StatusCode::OK, Json(json!({ "members": members }))).into_response(),
-        Err(error) => fail(400, error),
+        Err(error) if error.0.contains("invalid uuid") => fail(400, error),
+        Err(error) => fail(500, error),
     }
 }
 

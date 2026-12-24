@@ -238,6 +238,7 @@ impl RelayData for PgRelay {
                 sql::THREAD_VERSIONS,
                 &[
                     ("COMMUNITY", &self.community),
+                    ("OWNER", &self.owner),
                     ("LIST", &decoded.join(", ")),
                     ("CONTENT_CHARS", &sql::THREAD_CONTENT_CHARS.to_string()),
                 ],
@@ -311,7 +312,10 @@ impl RelayData for PgRelay {
     fn member_rows<'a>(&'a self, channel_id: &'a str) -> BoxFuture<'a, Res<Vec<MemberRow>>> {
         Box::pin(async move {
             let channel = assert_uuid(channel_id)?;
-            let statement = fill(sql::CHANNEL_MEMBERS, &[("COMMUNITY", &self.community), ("CHANNEL", &channel)]);
+            let statement = fill(
+                sql::CHANNEL_MEMBERS,
+                &[("COMMUNITY", &self.community), ("OWNER", &self.owner), ("CHANNEL", &channel)],
+            );
             let sets = self.read(&[statement], false).await?;
             let mut out = Vec::new();
             for row in sets.iter().flatten() {
@@ -329,8 +333,10 @@ impl RelayData for PgRelay {
         Box::pin(async move {
             let root = assert_hex64(root, "root id")?;
             let sha = assert_hex64(sha256, "blob hash")?;
-            let statement =
-                fill(sql::THREAD_REFERENCES_BLOB, &[("COMMUNITY", &self.community), ("ROOT", &root), ("SHA", &sha)]);
+            let statement = fill(
+                sql::THREAD_REFERENCES_BLOB,
+                &[("COMMUNITY", &self.community), ("OWNER", &self.owner), ("ROOT", &root), ("SHA", &sha)],
+            );
             let sets = self.read(&[statement], false).await?;
             let rows = text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())?;
             Ok(rows.first().map(String::as_str) == Some("true"))
@@ -344,8 +350,10 @@ impl RelayData for PgRelay {
             if id.len() < 20 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
                 return Err(Error::new("invalid Drive file id"));
             }
-            let statement =
-                fill(sql::THREAD_REFERENCES_BLOB, &[("COMMUNITY", &self.community), ("ROOT", &root), ("SHA", id)]);
+            let statement = fill(
+                sql::THREAD_REFERENCES_BLOB,
+                &[("COMMUNITY", &self.community), ("OWNER", &self.owner), ("ROOT", &root), ("SHA", id)],
+            );
             let sets = self.read(&[statement], false).await?;
             let rows = text_rows(sets.first().map(Vec::as_slice).unwrap_or_default())?;
             Ok(rows.first().map(String::as_str) == Some("true"))

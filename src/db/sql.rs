@@ -35,7 +35,17 @@ WITH ev AS (
    AND tm.event_created_at = e.created_at
   JOIN channels c ON c.community_id = e.community_id AND c.id = COALESCE(tm.channel_id, e.channel_id)
   WHERE e.community_id = '__COMMUNITY__'::uuid
-    AND e.kind = 9 AND e.deleted_at IS NULL AND c.archived_at IS NULL
+    AND e.kind = 9 AND e.deleted_at IS NULL AND c.archived_at IS NULL AND c.deleted_at IS NULL
+    AND (
+      c.visibility::text = 'open'
+      OR EXISTS (
+        SELECT 1 FROM channel_members owner_member
+        WHERE owner_member.community_id = c.community_id
+          AND owner_member.channel_id = c.id
+          AND owner_member.pubkey = decode('__OWNER__', 'hex')
+          AND owner_member.removed_at IS NULL
+      )
+    )
 ),
 agg AS (
   SELECT root, channel_id, count(*) AS n,
@@ -168,22 +178,35 @@ FROM (
 ) q
 "#;
 
-/// Active members of one channel: pubkey, role, joined_at as text.
+/// Active members of one channel the owner can read: pubkey, role, joined_at
+/// as text. A missing, deleted, or unreadable channel yields no rows.
 pub const CHANNEL_MEMBERS: &str = r#"
-SELECT encode(pubkey, 'hex'), role::text, joined_at::text
-FROM channel_members
-WHERE community_id = '__COMMUNITY__'::uuid
-  AND channel_id = '__CHANNEL__'::uuid
-  AND removed_at IS NULL
+SELECT encode(m.pubkey, 'hex'), m.role::text, m.joined_at::text
+FROM channel_members m
+JOIN channels c ON c.community_id = m.community_id AND c.id = m.channel_id
+WHERE m.community_id = '__COMMUNITY__'::uuid
+  AND m.channel_id = '__CHANNEL__'::uuid
+  AND m.removed_at IS NULL
+  AND c.deleted_at IS NULL
+  AND (
+    c.visibility::text = 'open'
+    OR EXISTS (
+      SELECT 1 FROM channel_members owner_member
+      WHERE owner_member.community_id = c.community_id
+        AND owner_member.channel_id = c.id
+        AND owner_member.pubkey = decode('__OWNER__', 'hex')
+        AND owner_member.removed_at IS NULL
+    )
+  )
 ORDER BY
-  CASE role::text
+  CASE m.role::text
     WHEN 'owner' THEN 0
     WHEN 'admin' THEN 1
     WHEN 'bot' THEN 2
     WHEN 'member' THEN 3
     ELSE 4
   END,
-  joined_at
+  m.joined_at
 "#;
 
 /// Maximum events returned for one thread.
@@ -192,7 +215,8 @@ pub const THREAD_EVENT_LIMIT: i64 = 200;
 pub const THREAD_CONTENT_CHARS: i64 = 12_000;
 
 /// Latest event and size per requested thread root (`__LIST__` is a
-/// comma-separated list of `decode('<hex>', 'hex')`).
+/// comma-separated list of `decode('<hex>', 'hex')`). Roots whose channel is
+/// deleted or unreadable by the owner are omitted.
 pub const THREAD_VERSIONS: &str = r#"
 SELECT json_build_object(
   'root', encode(t.root, 'hex'),
@@ -216,6 +240,20 @@ FROM (
     AND e.kind = 9 AND e.deleted_at IS NULL
   GROUP BY 1
 ) t
+JOIN events root
+  ON root.community_id = '__COMMUNITY__'::uuid AND root.id = t.root AND root.deleted_at IS NULL
+JOIN channels c
+  ON c.community_id = root.community_id AND c.id = root.channel_id AND c.deleted_at IS NULL
+WHERE (
+    c.visibility::text = 'open'
+    OR EXISTS (
+      SELECT 1 FROM channel_members owner_member
+      WHERE owner_member.community_id = c.community_id
+        AND owner_member.channel_id = c.id
+        AND owner_member.pubkey = decode('__OWNER__', 'hex')
+        AND owner_member.removed_at IS NULL
+    )
+  )
 "#;
 
 /// The newest events of one thread, oldest first.
@@ -240,6 +278,26 @@ FROM (
   WHERE e.community_id = '__COMMUNITY__'::uuid
     AND (tm.root_event_id = decode('__ROOT__', 'hex') OR e.id = decode('__ROOT__', 'hex'))
     AND e.kind = 9 AND e.deleted_at IS NULL
+    AND EXISTS (
+      SELECT 1
+      FROM events root
+      JOIN channels c
+        ON c.community_id = root.community_id AND c.id = root.channel_id
+      WHERE root.community_id = e.community_id
+        AND root.id = decode('__ROOT__', 'hex')
+        AND root.kind = 9 AND root.deleted_at IS NULL
+        AND c.deleted_at IS NULL
+        AND (
+          c.visibility::text = 'open'
+          OR EXISTS (
+            SELECT 1 FROM channel_members owner_member
+            WHERE owner_member.community_id = c.community_id
+              AND owner_member.channel_id = c.id
+              AND owner_member.pubkey = decode('__OWNER__', 'hex')
+              AND owner_member.removed_at IS NULL
+          )
+        )
+    )
   ORDER BY e.created_at DESC, e.id DESC
   LIMIT __LIMIT__
 ) q
@@ -261,6 +319,26 @@ WITH thread AS (
   WHERE e.community_id = '__COMMUNITY__'::uuid
     AND (tm.root_event_id = decode('__ROOT__', 'hex') OR e.id = decode('__ROOT__', 'hex'))
     AND e.kind = 9 AND e.deleted_at IS NULL
+    AND EXISTS (
+      SELECT 1
+      FROM events root
+      JOIN channels c
+        ON c.community_id = root.community_id AND c.id = root.channel_id
+      WHERE root.community_id = e.community_id
+        AND root.id = decode('__ROOT__', 'hex')
+        AND root.kind = 9 AND root.deleted_at IS NULL
+        AND c.deleted_at IS NULL
+        AND (
+          c.visibility::text = 'open'
+          OR EXISTS (
+            SELECT 1 FROM channel_members owner_member
+            WHERE owner_member.community_id = c.community_id
+              AND owner_member.channel_id = c.id
+              AND owner_member.pubkey = decode('__OWNER__', 'hex')
+              AND owner_member.removed_at IS NULL
+          )
+        )
+    )
 ),
 focus AS (
   SELECT rn_desc FROM thread WHERE id = decode('__FOCUS__', 'hex')
@@ -376,7 +454,8 @@ pub fn sql_quote(raw: &str) -> String {
 }
 
 /// Whether any live kind-9 event of a thread mentions a blob hash, in its
-/// content (Markdown image or bare URL) or its tags (`imeta`).
+/// content (Markdown image or bare URL) or its tags (`imeta`). The thread's
+/// root channel must be one the owner can read.
 pub const THREAD_REFERENCES_BLOB: &str = r#"
 SELECT EXISTS (
   SELECT 1
@@ -388,6 +467,26 @@ SELECT EXISTS (
     AND (tm.root_event_id = decode('__ROOT__', 'hex') OR e.id = decode('__ROOT__', 'hex'))
     AND e.kind = 9 AND e.deleted_at IS NULL
     AND (strpos(e.content, '__SHA__') > 0 OR strpos(e.tags::text, '__SHA__') > 0)
+    AND EXISTS (
+      SELECT 1
+      FROM events root
+      JOIN channels c
+        ON c.community_id = root.community_id AND c.id = root.channel_id
+      WHERE root.community_id = e.community_id
+        AND root.id = decode('__ROOT__', 'hex')
+        AND root.kind = 9 AND root.deleted_at IS NULL
+        AND c.deleted_at IS NULL
+        AND (
+          c.visibility::text = 'open'
+          OR EXISTS (
+            SELECT 1 FROM channel_members owner_member
+            WHERE owner_member.community_id = c.community_id
+              AND owner_member.channel_id = c.id
+              AND owner_member.pubkey = decode('__OWNER__', 'hex')
+              AND owner_member.removed_at IS NULL
+          )
+        )
+    )
 )::text
 "#;
 
@@ -692,5 +791,26 @@ mod tests {
         assert_eq!(sql_quote("a__b"), "'a_b'");
         assert_eq!(sql_quote("ok\0x"), "'okx'");
         assert_eq!(sql_quote(""), "''");
+    }
+
+    #[test]
+    fn owner_reads_require_an_open_or_membered_channel() {
+        for (name, sql) in [
+            ("TRIAGE_FACTS", super::TRIAGE_FACTS),
+            ("CHANNEL_MEMBERS", super::CHANNEL_MEMBERS),
+            ("THREAD_VERSIONS", super::THREAD_VERSIONS),
+            ("THREAD_EVENTS", super::THREAD_EVENTS),
+            ("THREAD_EVENTS_AROUND", super::THREAD_EVENTS_AROUND),
+            ("THREAD_REFERENCES_BLOB", super::THREAD_REFERENCES_BLOB),
+            ("SEARCH_MESSAGES", super::SEARCH_MESSAGES),
+            ("THREAD_REACTIONS", super::THREAD_REACTIONS),
+        ] {
+            assert!(sql.contains("c.visibility::text = 'open'"), "{name} must allow open channels");
+            assert!(sql.contains("decode('__OWNER__', 'hex')"), "{name} must check owner membership");
+            assert!(sql.contains("removed_at IS NULL"), "{name} must ignore removed memberships");
+        }
+        assert!(super::TRIAGE_FACTS.contains("c.deleted_at IS NULL"));
+        assert!(super::THREAD_EVENTS.contains("root.channel_id"));
+        assert!(super::THREAD_EVENTS_AROUND.contains("root.channel_id"));
     }
 }

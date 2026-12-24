@@ -1160,3 +1160,90 @@ async fn title_access_does_not_follow_a_reply_into_another_channel() {
     assert_eq!(visible[&open_root].title, "Public");
     assert_eq!(visible[&open_root].channel_id, open.to_string());
 }
+
+#[tokio::test]
+async fn thread_reads_skip_channels_the_owner_cannot_read() {
+    let Some(url) = database_url() else { return };
+    let pool = PgPoolOptions::new().max_connections(2).connect(&url).await.unwrap();
+    let seed = Seed::new(pool.clone()).await;
+    let created = "2026-09-01T00:00:00Z";
+    let open = seed.channel("open", "stream", "open", created, false, false).await;
+    let mine = seed.channel("mine", "stream", "private", created, false, false).await;
+    let hidden = seed.channel("hidden", "stream", "private", created, false, false).await;
+    let removed = seed.channel("removed", "stream", "private", created, false, false).await;
+    let dm_hidden = seed.channel("DM", "dm", "private", created, false, false).await;
+    let deleted = seed.channel("gone", "stream", "open", created, false, true).await;
+    seed.member(mine, OWNER, "owner", created, false).await;
+    seed.member(hidden, STRANGER, "owner", created, false).await;
+    seed.member(removed, OWNER, "member", created, true).await;
+    seed.member(dm_hidden, STRANGER, "member", created, false).await;
+    seed.member(dm_hidden, AGENT, "member", created, false).await;
+    seed.member(open, OWNER, "owner", created, false).await;
+    seed.member(hidden, AGENT, "bot", created, false).await;
+    let open_root = hid(13, 1);
+    let mine_root = hid(13, 2);
+    let hidden_root = hid(13, 3);
+    let removed_root = hid(13, 4);
+    let dm_root = hid(13, 5);
+    let deleted_root = hid(13, 6);
+    let hash = "e".repeat(64);
+    seed.post(open, &open_root, OWNER, created, json!([]), "open thread", None).await;
+    let mine_body = format!("mine {hash}");
+    seed.post(mine, &mine_root, OWNER, created, json!([]), &mine_body, None).await;
+    seed.post(hidden, &hidden_root, STRANGER, created, json!([["imeta", format!("x {hash}")]]), "secretword", None)
+        .await;
+    seed.post(removed, &removed_root, STRANGER, created, json!([]), "removed thread", None).await;
+    seed.post(dm_hidden, &dm_root, STRANGER, created, json!([]), "private dm", None).await;
+    seed.post(deleted, &deleted_root, OWNER, created, json!([]), "deleted channel", None).await;
+    let relay = PgRelay::new(pool, &seed.community.to_string(), OWNER).unwrap();
+    let facts = parse_rows(&relay.triage_rows().await.unwrap().facts);
+    let roots: Vec<String> = facts.iter().filter_map(|row| row["rootId"].as_str().map(str::to_string)).collect();
+    let versions = relay
+        .thread_version_rows(&[
+            open_root.clone(),
+            mine_root.clone(),
+            hidden_root.clone(),
+            removed_root.clone(),
+            dm_root.clone(),
+            deleted_root.clone(),
+        ])
+        .await
+        .unwrap();
+    let version_roots: Vec<String> =
+        parse_rows(&versions).iter().filter_map(|row| row["root"].as_str().map(str::to_string)).collect();
+    let open_events = relay.thread_event_rows(&open_root).await.unwrap();
+    let mine_events = relay.thread_event_rows(&mine_root).await.unwrap();
+    let hidden_events = relay.thread_event_rows(&hidden_root).await.unwrap();
+    let hidden_focus = relay.thread_focus_rows(&hidden_root, &hidden_root).await.unwrap();
+    let removed_events = relay.thread_event_rows(&removed_root).await.unwrap();
+    let dm_events = relay.thread_event_rows(&dm_root).await.unwrap();
+    let deleted_events = relay.thread_event_rows(&deleted_root).await.unwrap();
+    let hidden_members = relay.member_rows(&hidden.to_string()).await.unwrap();
+    let open_members = relay.member_rows(&open.to_string()).await.unwrap();
+    let hidden_blob = relay.thread_references_blob(&hidden_root, &hash).await.unwrap();
+    let mine_blob = relay.thread_references_blob(&mine_root, &hash).await.unwrap();
+    seed.cleanup().await;
+
+    assert!(roots.contains(&open_root), "open threads stay in triage");
+    assert!(roots.contains(&mine_root), "a private channel the owner belongs to stays in triage");
+    assert!(!roots.contains(&hidden_root), "a private channel the owner is not in");
+    assert!(!roots.contains(&removed_root), "a private channel the owner was removed from");
+    assert!(!roots.contains(&dm_root), "a DM the owner is not in");
+    assert!(!roots.contains(&deleted_root), "a deleted channel");
+    let mut version_roots = version_roots;
+    version_roots.sort();
+    let mut readable_roots = vec![open_root.clone(), mine_root.clone()];
+    readable_roots.sort();
+    assert_eq!(version_roots, readable_roots);
+    assert_eq!(open_events.len(), 1);
+    assert_eq!(mine_events.len(), 1);
+    assert!(hidden_events.is_empty());
+    assert!(hidden_focus.is_empty());
+    assert!(removed_events.is_empty());
+    assert!(dm_events.is_empty());
+    assert!(deleted_events.is_empty());
+    assert!(hidden_members.is_empty(), "member list of an unreadable channel");
+    assert_eq!(open_members.len(), 1);
+    assert!(!hidden_blob, "media in an unreadable thread is not authorized");
+    assert!(mine_blob, "media in a readable private thread stays authorized");
+}
