@@ -1292,3 +1292,78 @@ async fn thread_endpoint_parses_progress_cards_choices_approvals_and_routines() 
     assert_eq!(body["items"][3]["card"]["approval"]["routine"]["problem"], json!(null));
     assert_eq!(body["items"][3]["card"]["approval"]["routine"]["created"], json!(false));
 }
+
+#[tokio::test]
+async fn require_auth_allows_proposal_bearer_only_on_proposals() {
+    let h = harness_requiring_auth_with(|_| FakeRelay {
+        versions: vec![json!({
+            "root": id(1),
+            "lastId": id(2),
+            "lastAt": "2026-10-01T00:01:00+00:00",
+            "n": 2,
+            "clipped": false,
+        })],
+        ..Default::default()
+    });
+    let token = "d".repeat(64);
+    let hash_file = h.state.config.proposal_token_hash_path();
+    std::fs::create_dir_all(hash_file.parent().unwrap()).unwrap();
+    std::fs::write(&hash_file, hive_api::auth::store::sha256_hex(&token)).unwrap();
+    let body = json!({"proposals": [{
+        "rootId": id(1),
+        "truncated": false,
+        "verdict": "settle",
+        "reason": "answered",
+        "evidence": ["done"],
+        "upTo": id(2),
+        "upToAt": "2026-10-01T00:01:00+00:00",
+    }]});
+    let auth = format!("Bearer {token}");
+    let reply = post(&h.app, "/api/triage/proposals", &[("authorization", &auth)], &body).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.error());
+    assert_eq!(reply.json()["recorded"].as_array().unwrap().len(), 1);
+    // Anonymous calls to proposals still fail inside the route.
+    let anon = post(&h.app, "/api/triage/proposals", &[], &body).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    // The proposal bearer still cannot read search or triage.
+    assert_eq!(get(&h.app, "/api/search?q=hello", &[("authorization", &auth)]).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(get(&h.app, "/api/triage", &[("authorization", &auth)]).await.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn require_auth_refuses_mixed_or_duplicate_authorization_headers() {
+    let h = harness_requiring_auth();
+    let signed = nostr_header(&h.owner, "/api/search?q=hello", "GET", None);
+    let device = pair_device(&h, "view").await;
+    let bearer = format!("Bearer {}", "a".repeat(64));
+    let device_hdr = format!("Device {device}");
+    for hdrs in [
+        vec![("authorization", signed.as_str()), ("authorization", bearer.as_str())],
+        vec![("authorization", signed.as_str()), ("authorization", device_hdr.as_str())],
+        vec![("authorization", signed.as_str()), ("authorization", signed.as_str())],
+        vec![("authorization", device_hdr.as_str()), ("authorization", "Other x")],
+    ] {
+        let reply = get(&h.app, "/api/search?q=hello", &hdrs).await;
+        assert!(
+            matches!(reply.status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
+            "mixed headers should fail, got {}: {}",
+            reply.status,
+            reply.error()
+        );
+    }
+}
+
+#[tokio::test]
+async fn push_cookie_writes_require_csrf_while_device_tokens_work() {
+    let h = harness_requiring_auth();
+    let cookie = sign_in(&h).await;
+    let body = json!({ "token": "ab".repeat(32), "environment": "production", "deviceName": "browser" });
+    let without_csrf = post(&h.app, "/api/push/register", &[("cookie", &cookie)], &body).await;
+    assert_eq!(without_csrf.status, StatusCode::FORBIDDEN);
+    let with_csrf = post(&h.app, "/api/push/register", &[("cookie", &cookie), ("x-buzz-triage", "1")], &body).await;
+    assert_eq!(with_csrf.status, StatusCode::OK, "{}", with_csrf.error());
+    let device = pair_device(&h, "view").await;
+    let dev_hdr = format!("Device {device}");
+    let with_device = post(&h.app, "/api/push/register", &[("authorization", &dev_hdr)], &body).await;
+    assert_eq!(with_device.status, StatusCode::OK, "{}", with_device.error());
+}

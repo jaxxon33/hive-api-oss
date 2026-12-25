@@ -20,13 +20,13 @@ use crate::version;
 pub async fn get_usage(State(state): State<AppState>, Query(params): Query<Vec<(String, String)>>) -> Response {
     let fresh = params.iter().find(|(k, _)| k == "fresh").is_some_and(|(_, v)| v == "1");
     let payload = state.usage.get(&state.config, fresh).await;
-    (StatusCode::OK, Json(payload)).into_response()
+    super::json_no_store(StatusCode::OK, &payload)
 }
 
 /// `GET /api/gx10/system`.
 pub async fn get_gx10(State(state): State<AppState>) -> Response {
     let activity = get_gx10_system_activity(&state.config.ui_base_url, now_ms()).await;
-    (StatusCode::OK, Json(activity)).into_response()
+    super::json_no_store(StatusCode::OK, &activity)
 }
 
 /// `GET /api/version`.
@@ -61,9 +61,9 @@ pub async fn get_setup_status(State(state): State<AppState>) -> Response {
 pub async fn get_chat_config(State(state): State<AppState>) -> Response {
     let aliases = super::auth_routes::owner_aliases(&state).await.unwrap_or_default();
     let cfg = &state.config;
-    (
+    super::json_no_store(
         StatusCode::OK,
-        Json(json!({
+        &json!({
             "ownerPubkey": cfg.owner_pubkey,
             "nip98EventsUrl": cfg.nip98_events_url,
             "relayUrl": cfg.relay_url,
@@ -71,15 +71,14 @@ pub async fn get_chat_config(State(state): State<AppState>) -> Response {
             "ownerAliases": aliases,
             "coreAgents": cfg.core_agents,
             "usageConfigured": cfg.usage_source_url.is_some(),
-        })),
+        }),
     )
-        .into_response()
 }
 
 /// `GET /api/agents`.
 pub async fn get_agents(State(state): State<AppState>) -> Response {
     match list_agent_statuses(state.relay.as_ref(), &state.config, state.units.as_ref()).await {
-        Ok(agents) => (StatusCode::OK, Json(json!({ "agents": agents }))).into_response(),
+        Ok(agents) => super::json_no_store(StatusCode::OK, &json!({ "agents": agents })),
         Err(error) => fail(500, error),
     }
 }
@@ -110,7 +109,7 @@ pub async fn get_agent_tiles(State(state): State<AppState>) -> Response {
 /// `GET /api/channels/{id}/members`.
 pub async fn get_members(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match list_channel_members(state.relay.as_ref(), &state.config, &id).await {
-        Ok(members) => (StatusCode::OK, Json(json!({ "members": members }))).into_response(),
+        Ok(members) => super::json_no_store(StatusCode::OK, &json!({ "members": members })),
         Err(error) if error.0.contains("invalid uuid") => fail(400, error),
         Err(error) => fail(500, error),
     }

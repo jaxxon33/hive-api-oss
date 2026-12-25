@@ -118,6 +118,7 @@ async fn a_browser_joins_with_a_code_and_shows_a_picture() {
         let image = get(&app, &src, &[]).await;
         assert_eq!((image.status, image.bytes.as_slice()), (StatusCode::OK, b"PNG".as_slice()));
         assert_eq!(image.headers["content-type"], "image/png");
+        assert_eq!(image.headers["content-security-policy"], "default-src 'none'; sandbox");
 
         // Switching to it is not proof; the page reporting itself is.
         beat(&app, &token, json!({ "cmd": cmd, "ticks": 0 })).await;
@@ -434,4 +435,36 @@ async fn a_bridge_that_is_down_says_so() {
     }
     let unknown = send(&app, request(Method::POST, "/api/displays/x/explode", &[], Some(&json!({})))).await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn display_media_refuses_stored_svg_blobs() {
+    use futures_util::future::BoxFuture;
+    struct SvgPicture;
+    impl MediaStore for SvgPicture {
+        fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Res<Option<Blob>>> {
+            Box::pin(async { Ok(Some(Blob { bytes: b"<svg/>".to_vec(), content_type: "image/svg+xml".into() })) })
+        }
+    }
+    let h = harness(FakeRelay { blob_refs: vec![(id(1), sha())], ..FakeRelay::default() });
+    let mut state = h.state.clone();
+    state.media = Some(Arc::new(SvgPicture));
+    state.displays =
+        Arc::new(Displays::new(h.state.config.state_dir().join("displays.json"), "https://hive/tv".into(), None));
+    let app = router(state);
+    let (token, code) = start(&app).await;
+    let display = owner(&h, &app, "/api/displays", json!({ "code": code, "name": "TV" })).await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    beat(&app, &token, json!({})).await;
+    let sent =
+        owner(&h, &app, &format!("/api/displays/{display}/show"), json!({ "url": picture(), "root": id(1) })).await;
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.error());
+    let told = beat(&app, &token, json!({})).await.json();
+    let page = get(&app, told["url"].as_str().unwrap(), &[]).await;
+    let html = String::from_utf8(page.bytes).unwrap();
+    let src = html.split("src=\"").nth(1).and_then(|s| s.split('"').next()).unwrap().to_string();
+    let image = get(&app, &src, &[]).await;
+    assert_eq!(image.status, StatusCode::NOT_FOUND, "stored SVG must be refused on display media");
 }

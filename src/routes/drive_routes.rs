@@ -99,6 +99,7 @@ pub async fn get_poster(
             .header(header::CONTENT_TYPE, content_type)
             .header(header::CACHE_CONTROL, "private, max-age=3600")
             .header("x-content-type-options", "nosniff")
+            .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox")
             .body(Body::from(bytes))
             .unwrap_or_else(|_| fail(500, "could not build the response")),
         Ok(None) => fail(404, "no preview yet"),
@@ -134,7 +135,8 @@ pub(super) async fn stream(drive: &Drive, id: &str, mime_type: &str, range: Opti
         .header(header::CONTENT_TYPE, mime_type)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "private, no-store")
-        .header("x-content-type-options", "nosniff");
+        .header("x-content-type-options", "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox");
     if let Some(value) = upstream.headers().get(header::CONTENT_RANGE) {
         response = response.header(header::CONTENT_RANGE, value);
     }

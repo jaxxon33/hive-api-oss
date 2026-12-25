@@ -37,7 +37,7 @@ WITH ev AS (
   WHERE e.community_id = '__COMMUNITY__'::uuid
     AND e.kind = 9 AND e.deleted_at IS NULL AND c.archived_at IS NULL AND c.deleted_at IS NULL
     AND (
-      c.visibility::text = 'open'
+      (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
       OR EXISTS (
         SELECT 1 FROM channel_members owner_member
         WHERE owner_member.community_id = c.community_id
@@ -154,7 +154,7 @@ WHERE c.community_id = '__COMMUNITY__'::uuid
   AND c.deleted_at IS NULL
   AND c.channel_type::text IN ('stream', 'forum')
   AND (
-    c.visibility::text = 'open'
+    (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
     OR EXISTS (
       SELECT 1 FROM channel_members om
       WHERE om.community_id = c.community_id
@@ -189,7 +189,7 @@ WHERE m.community_id = '__COMMUNITY__'::uuid
   AND m.removed_at IS NULL
   AND c.deleted_at IS NULL
   AND (
-    c.visibility::text = 'open'
+    (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
     OR EXISTS (
       SELECT 1 FROM channel_members owner_member
       WHERE owner_member.community_id = c.community_id
@@ -245,7 +245,7 @@ JOIN events root
 JOIN channels c
   ON c.community_id = root.community_id AND c.id = root.channel_id AND c.deleted_at IS NULL
 WHERE (
-    c.visibility::text = 'open'
+    (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
     OR EXISTS (
       SELECT 1 FROM channel_members owner_member
       WHERE owner_member.community_id = c.community_id
@@ -288,7 +288,7 @@ FROM (
         AND root.kind = 9 AND root.deleted_at IS NULL
         AND c.deleted_at IS NULL
         AND (
-          c.visibility::text = 'open'
+          (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
           OR EXISTS (
             SELECT 1 FROM channel_members owner_member
             WHERE owner_member.community_id = c.community_id
@@ -329,7 +329,7 @@ WITH thread AS (
         AND root.kind = 9 AND root.deleted_at IS NULL
         AND c.deleted_at IS NULL
         AND (
-          c.visibility::text = 'open'
+          (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
           OR EXISTS (
             SELECT 1 FROM channel_members owner_member
             WHERE owner_member.community_id = c.community_id
@@ -417,7 +417,7 @@ WHERE e.community_id = '__COMMUNITY__'::uuid
   AND e.search_tsv @@ search_query.query
   AND c.archived_at IS NULL AND c.deleted_at IS NULL
   AND (
-    c.visibility::text = 'open'
+    (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
     OR EXISTS (
       SELECT 1 FROM channel_members owner
       WHERE owner.community_id = c.community_id
@@ -477,7 +477,7 @@ SELECT EXISTS (
         AND root.kind = 9 AND root.deleted_at IS NULL
         AND c.deleted_at IS NULL
         AND (
-          c.visibility::text = 'open'
+          (c.channel_type::text <> 'dm' AND c.visibility::text = 'open')
           OR EXISTS (
             SELECT 1 FROM channel_members owner_member
             WHERE owner_member.community_id = c.community_id
@@ -556,7 +556,7 @@ WHERE r.community_id = '__COMMUNITY__'::uuid
     AND r.created_at > now() - interval '1 hour'
     AND e.kind = 9 AND e.deleted_at IS NULL
     AND c.archived_at IS NULL AND c.deleted_at IS NULL
-    AND (c.visibility = 'open' OR EXISTS (
+    AND ((c.channel_type::text <> 'dm' AND c.visibility::text = 'open') OR EXISTS (
         SELECT 1 FROM channel_members owner
         WHERE owner.community_id = c.community_id AND owner.channel_id = c.id
           AND owner.pubkey = decode('__OWNER__', 'hex') AND owner.removed_at IS NULL
@@ -580,7 +580,7 @@ SELECT json_build_object('channel', c.id::text, 'name', c.name,
 FROM channels c
 LEFT JOIN ev e ON e.community_id = c.community_id AND e.channel_id = c.id
 WHERE c.community_id = '__COMMUNITY__'::uuid
-  AND (c.visibility::text = 'open' OR EXISTS (
+  AND ((c.channel_type::text <> 'dm' AND c.visibility::text = 'open') OR EXISTS (
     SELECT 1 FROM channel_members owner_member
     WHERE owner_member.community_id = c.community_id AND owner_member.channel_id = c.id
       AND owner_member.pubkey = decode('__OWNER__', 'hex') AND owner_member.removed_at IS NULL))
@@ -593,7 +593,7 @@ GROUP BY c.id, c.name, c.archived_at, c.deleted_at ORDER BY c.id
 /// deleted. Archived channels stay readable.
 pub const CHANNEL_CANVAS: &str = r#"
 SELECT json_build_object(
-  'readable', (c.visibility::text = 'open' OR EXISTS (
+  'readable', ((c.channel_type::text <> 'dm' AND c.visibility::text = 'open') OR EXISTS (
     SELECT 1 FROM channel_members owner_member
     WHERE owner_member.community_id = c.community_id AND owner_member.channel_id = c.id
       AND owner_member.pubkey = decode('__OWNER__', 'hex') AND owner_member.removed_at IS NULL)),
@@ -640,7 +640,7 @@ JOIN channels c ON c.community_id = '__COMMUNITY__'::uuid AND c.id = t.channel_i
 JOIN reactions r ON r.community_id = c.community_id AND r.event_id = t.id
   AND r.event_created_at = t.created_at
 WHERE r.removed_at IS NULL AND c.deleted_at IS NULL
-  AND (c.visibility::text = 'open' OR EXISTS (
+  AND ((c.channel_type::text <> 'dm' AND c.visibility::text = 'open') OR EXISTS (
     SELECT 1 FROM channel_members owner_member
     WHERE owner_member.community_id = c.community_id AND owner_member.channel_id = c.id
       AND owner_member.pubkey = decode('__OWNER__', 'hex') AND owner_member.removed_at IS NULL))
@@ -805,7 +805,10 @@ mod tests {
             ("SEARCH_MESSAGES", super::SEARCH_MESSAGES),
             ("THREAD_REACTIONS", super::THREAD_REACTIONS),
         ] {
-            assert!(sql.contains("c.visibility::text = 'open'"), "{name} must allow open channels");
+            assert!(
+                sql.contains("c.channel_type::text <> 'dm' AND c.visibility::text = 'open'"),
+                "{name} must allow open non-DM channels only"
+            );
             assert!(sql.contains("decode('__OWNER__', 'hex')"), "{name} must check owner membership");
             assert!(sql.contains("removed_at IS NULL"), "{name} must ignore removed memberships");
         }

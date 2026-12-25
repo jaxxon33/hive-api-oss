@@ -115,11 +115,13 @@ async fn a_paired_device_plays_a_linked_video_with_ranges() {
         let part = get(&app, stream, &[("range", "bytes=2-4")]).await;
         assert_eq!((part.status, part.bytes.as_slice()), (StatusCode::PARTIAL_CONTENT, b"234".as_slice()));
         assert_eq!(part.headers["content-range"], "bytes 2-4/10");
+        assert_eq!(part.headers["content-security-policy"], "default-src 'none'; sandbox");
         let past = get(&app, stream, &[("range", "bytes=99-")]).await;
         assert_eq!(past.status, StatusCode::RANGE_NOT_SATISFIABLE);
 
         let poster = get(&app, &uri("/poster", 1, VIDEO), &[("authorization", &auth)]).await;
         assert_eq!((poster.status, poster.bytes.as_slice()), (StatusCode::OK, b"JPEG".as_slice()));
+        assert_eq!(poster.headers["content-security-policy"], "default-src 'none'; sandbox");
     }
 }
 
@@ -159,4 +161,47 @@ async fn off_unless_configured() {
     let auth = format!("Device {}", pair_device(&h, "view").await);
     let reply = get(&app, &uri("", 1, VIDEO), &[("authorization", &auth)]).await;
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn svg_drive_posters_are_refused() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let base_clone = base.clone();
+    let fake_google = Router::new()
+        .route("/token", post(|| async { axum::Json(json!({ "access_token": "google-token", "expires_in": 3600 })) }))
+        .route(
+            "/drive/v3/files/{id}",
+            route(move || {
+                let poster = format!("{base_clone}/poster=s220");
+                async move {
+                    axum::Json(json!({
+                        "name": "Promo.mp4",
+                        "mimeType": "video/mp4",
+                        "size": "10",
+                        "thumbnailLink": poster
+                    }))
+                }
+            }),
+        )
+        .route("/poster=s960", route(|| async { ([("content-type", "image/svg+xml")], "<svg onload=alert(1)/>") }));
+    tokio::spawn(async move { axum::serve(listener, fake_google).await });
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = dir.path().join("sa.json");
+    let account = json!({
+        "project_id": "p",
+        "client_email": "hive@p.example",
+        "private_key": include_str!("fixtures/fcm_test_key.pem"),
+        "token_uri": format!("{base}/token"),
+    });
+    std::fs::write(&key, account.to_string()).expect("sa");
+    let drive = Arc::new(Drive::with_api(&DriveSettings { service_account_file: key }, &base).expect("drive"));
+    let h = harness(FakeRelay { blob_refs: vec![(id(1), VIDEO.into())], ..FakeRelay::default() });
+    let mut state = h.state.clone();
+    state.drive = Some(drive);
+    let app = router(state);
+    let device = pair_device(&h, "view").await;
+    let reply = get(&app, &uri("/poster", 1, VIDEO), &[("authorization", &format!("Device {device}"))]).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "SVG poster must not be served");
 }
