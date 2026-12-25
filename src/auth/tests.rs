@@ -788,3 +788,38 @@ fn desktop_stop_is_always_authenticated_and_needs_the_stop_grant_for_devices() {
         refusal(401, "this device is not paired (or was revoked)")
     );
 }
+
+#[test]
+fn authorize_owner_write_refuses_malformed_or_mixed_device_headers() {
+    let now = crate::jstime::now_ms();
+    let token = "1".repeat(64);
+    let mut store = session_store(&token);
+    let device_token = "d".repeat(64);
+    store.devices.insert(
+        sha256_hex(&device_token),
+        DeviceRecord {
+            id: "11111111-1111-4111-8111-111111111111".into(),
+            label: "TV".into(),
+            scope: DeviceScope::Triage,
+            created_at: iso_ms(now),
+            desktop_view: false,
+            desktop_stop: false,
+            displays: false,
+        },
+    );
+    // A malformed Device header must never fall through to anonymous or cookie auth.
+    let mut malformed = headers(&[("x-buzz-triage", "1"), ("cookie", &format!("buzz_triage={token}"))]);
+    malformed.append("authorization", "Device not-hex".parse().unwrap());
+    assert_eq!(
+        authorize_owner_write(&malformed, &store, WriteNeed::Action("settle"), now),
+        refusal(401, "this device is not paired (or was revoked)")
+    );
+    // Mixing Device with another Authorization header is refused.
+    let mut mixed = headers(&[("x-buzz-triage", "1")]);
+    mixed.append("authorization", format!("Device {device_token}").parse().unwrap());
+    mixed.append("authorization", "Other something".parse().unwrap());
+    assert_eq!(
+        authorize_owner_write(&mixed, &store, WriteNeed::Action("settle"), now),
+        refusal(403, "send exactly one credential")
+    );
+}

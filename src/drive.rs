@@ -181,14 +181,15 @@ impl Drive {
         if !response.status().is_success() {
             return Ok(None);
         }
-        let content_type =
-            response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-        if !content_type.starts_with("image/") || response.content_length().is_some_and(|n| n > MAX_POSTER_BYTES as u64)
-        {
+        let raw_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let Some(content_type) = crate::media::raster_type(raw_type) else {
+            return Ok(None);
+        };
+        if response.content_length().is_some_and(|n| n > MAX_POSTER_BYTES as u64) {
             return Ok(None);
         }
         let bytes = response.bytes().await.map_err(|e| Error::new(format!("Drive: {}", e.without_url())))?;
-        Ok((bytes.len() <= MAX_POSTER_BYTES).then(|| (content_type, bytes.to_vec())))
+        Ok((bytes.len() <= MAX_POSTER_BYTES).then(|| (content_type.to_string(), bytes.to_vec())))
     }
 
     /// Open the file, or part of it.

@@ -10,12 +10,13 @@ use axum::http::{HeaderMap, Method, Uri};
 
 use crate::auth::gate::{
     authorization_values, authorize_desktop_read, authorize_desktop_stop, authorize_display_use, authorize_owner_write,
-    device_for, has_bearer, has_device_scheme, has_nostr_scheme, read_device_token, WriteAuth, WriteNeed,
+    device_for, device_mixed_with_other_credentials, has_bearer, has_device_scheme, has_nostr_scheme,
+    read_device_token, WriteAuth, WriteNeed,
 };
 use crate::auth::nip98::{
     consume_nip98_event, decode_nostr_header, verify_caller_request, verify_request_event, RequestFacts,
 };
-use crate::auth::session::{read_cookie, session_valid};
+use crate::auth::session::{read_cookie, same_origin_write, session_valid};
 use crate::auth::store::read_auth_store;
 use crate::jstime::now_ms;
 use crate::state::AppState;
@@ -116,6 +117,9 @@ pub async fn authorize_media_read(state: &AppState, req: &Req<'_>) -> WriteAuth 
         Err(error) => return WriteAuth::refuse(500, error.0),
     };
     if has_device_scheme(req.headers) {
+        if device_mixed_with_other_credentials(req.headers) {
+            return WriteAuth::refuse(403, "send exactly one credential");
+        }
         return match device_for(&store, read_device_token(req.headers).as_deref()) {
             Some(device) => WriteAuth::Ok { owner: false, device: Some(device) },
             None => WriteAuth::refuse(401, "this device is not paired (or was revoked)"),
@@ -125,6 +129,21 @@ pub async fn authorize_media_read(state: &AppState, req: &Req<'_>) -> WriteAuth 
         return WriteAuth::Ok { owner: true, device: None };
     }
     WriteAuth::refuse(401, "pair this device or sign in to see images")
+}
+
+/// Gate for push registration/test writes: same principals as
+/// [`authorize_media_read`], plus the CSRF header and same-origin check when
+/// authenticating with a browser session cookie (native Device / Nostr callers
+/// are not ambient browser credentials).
+pub async fn authorize_media_write(state: &AppState, req: &Req<'_>) -> WriteAuth {
+    let auth = authorize_media_read(state, req).await;
+    if matches!(auth, WriteAuth::Ok { owner: true, device: None })
+        && !has_nostr_scheme(req.headers)
+        && !same_origin_write(req.headers)
+    {
+        return WriteAuth::refuse(403, "cross-site push write refused");
+    }
+    auth
 }
 
 async fn desktop_gate(
@@ -204,30 +223,38 @@ pub async fn authorize_nip98_caller(state: &AppState, req: &Req<'_>) -> Result<S
 /// paired device. Bearer (proposal) credentials and anonymous requests fail.
 pub async fn authorize_any_reader(state: &AppState, req: &Req<'_>) -> WriteAuth {
     let now = now_ms();
+    if has_bearer(req.headers) {
+        return WriteAuth::refuse(403, BEARER_REFUSAL);
+    }
     if has_nostr_scheme(req.headers) {
+        if has_device_scheme(req.headers) {
+            return WriteAuth::refuse(403, "send exactly one credential");
+        }
+        let nostr: Vec<String> = authorization_values(req.headers)
+            .into_iter()
+            .filter(|value| value.len() >= 6 && value.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("nostr ")))
+            .collect();
+        let [header] = nostr.as_slice() else {
+            return WriteAuth::refuse(401, "exactly one Nostr authorization is allowed");
+        };
         let path_and_query = req.uri.path_and_query().map_or("/", |p| p.as_str());
         let facts = RequestFacts { method: req.method.as_str(), path_and_query, body: req.body };
-        let verified = authorization_values(req.headers)
-            .into_iter()
-            .find(|value| value.len() >= 6 && value.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("nostr ")))
-            .ok_or_else(|| crate::error::Error::new("missing Nostr authorization"))
-            .and_then(|header| decode_nostr_header(&header))
-            .and_then(|raw| {
-                verify_request_event(&raw, &state.config.owner_pubkey, &state.config.public_origins, &facts, now)
-            });
+        let verified = decode_nostr_header(header).and_then(|raw| {
+            verify_request_event(&raw, &state.config.owner_pubkey, &state.config.public_origins, &facts, now)
+        });
         return match verified {
             Ok(_) => WriteAuth::Ok { owner: true, device: None },
             Err(error) => WriteAuth::refuse(401, error.0),
         };
-    }
-    if has_bearer(req.headers) {
-        return WriteAuth::refuse(403, BEARER_REFUSAL);
     }
     let store = match read_auth_store(&state.config.auth_store_path()).await {
         Ok(store) => store,
         Err(error) => return WriteAuth::refuse(500, error.0),
     };
     if has_device_scheme(req.headers) {
+        if device_mixed_with_other_credentials(req.headers) {
+            return WriteAuth::refuse(403, "send exactly one credential");
+        }
         return match device_for(&store, read_device_token(req.headers).as_deref()) {
             Some(device) => WriteAuth::Ok { owner: false, device: Some(device) },
             None => WriteAuth::refuse(401, "this device is not paired (or was revoked)"),

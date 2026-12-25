@@ -130,10 +130,13 @@ pub fn authorize_owner_write(headers: &HeaderMap, store: &AuthStore, need: Write
     if !same_origin_write(headers) {
         return WriteAuth::refuse(403, "cross-site triage write refused");
     }
-    if let Some(token) = read_device_token(headers) {
+    if has_device_scheme(headers) {
+        if device_mixed_with_other_credentials(headers) {
+            return WriteAuth::refuse(403, "send exactly one credential");
+        }
         // A paired device acts only within its scope, and never for
         // owner-only actions.
-        let Some(device) = device_for(store, Some(&token)) else {
+        let Some(device) = device_for(store, read_device_token(headers).as_deref()) else {
             return WriteAuth::refuse(401, "this device is not paired (or was revoked)");
         };
         if device.scope != DeviceScope::Triage {
@@ -159,7 +162,7 @@ const BEARER_REFUSAL: &str = "proposal credentials cannot reach the desktop";
 
 /// True when a device credential shares the request with another
 /// `Authorization` header (a Device token is the only credential allowed).
-fn device_mixed_with_other_credentials(headers: &HeaderMap) -> bool {
+pub fn device_mixed_with_other_credentials(headers: &HeaderMap) -> bool {
     has_device_scheme(headers) && authorization_values(headers).len() > 1
 }
 
