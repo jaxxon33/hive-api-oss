@@ -60,40 +60,40 @@ fn mentions_requires_whole_agent_name() {
     assert!(mentions("@claude-opus you building?", "Claude-Opus"));
     assert!(!mentions("@Claude-Opus2 hi", "Claude-Opus"));
     assert!(!mentions("@Claude-Opus-2 hi", "Claude-Opus"));
-    assert!(!mentions("email someone@Sol.com", "Sol"));
-    assert!(mentions("(@Sol) please check", "Sol"));
+    assert!(!mentions("email someone@AgentA.com", "AgentA"));
+    assert!(mentions("(@AgentA) please check", "AgentA"));
 }
 
 #[test]
 fn groups_agent_replies_until_status_line() {
     let mut events = vec![
-        post("ask", "Owner", "@Sol build it"),
-        post("a", "Sol", "On it"),
-        post("nudge", "Owner", "@Sol progress?"),
-        post("b", "Sol", "Built.\nStatus: review"),
-        post("after", "Sol", "One more thing"),
+        post("ask", "Owner", "@AgentA build it"),
+        post("a", "AgentA", "On it"),
+        post("nudge", "Owner", "@AgentA progress?"),
+        post("b", "AgentA", "Built.\nStatus: review"),
+        post("after", "AgentA", "One more thing"),
     ];
     let items = annotate_thread(&mut events, OWNER);
-    assert_eq!(shape(&items), vec!["ask", "nudge", "Sol:a,b:review", "after"]);
+    assert_eq!(shape(&items), vec!["ask", "nudge", "AgentA:a,b:review", "after"]);
 }
 
 #[test]
 fn keeps_one_card_per_agent_and_open_cards_stay_in_progress() {
     let mut events = vec![
-        post("ask", "Owner", "@Sol @Cursor thoughts?"),
+        post("ask", "Owner", "@AgentA @Cursor thoughts?"),
         post("c", "Cursor", "Yes.\nStatus: done"),
-        post("s", "Sol", "Looking"),
+        post("s", "AgentA", "Looking"),
     ];
     let items = annotate_thread(&mut events, OWNER);
-    assert_eq!(shape(&items), vec!["ask", "Cursor:c:done", "Sol:s:inProgress"]);
+    assert_eq!(shape(&items), vec!["ask", "Cursor:c:done", "AgentA:s:inProgress"]);
 }
 
 #[test]
 fn leaves_unrequested_replies_as_messages() {
     let mut events = vec![
-        post("root", "Fizz", "Heads up.\nStatus: done"),
-        post("ask", "Owner", "@Sol see above"),
-        post("f", "Fizz", "Also this"),
+        post("root", "AgentB", "Heads up.\nStatus: done"),
+        post("ask", "Owner", "@AgentA see above"),
+        post("f", "AgentB", "Also this"),
     ];
     let items = annotate_thread(&mut events, OWNER);
     assert_eq!(shape(&items), vec!["root", "ask", "f"]);
@@ -106,9 +106,9 @@ fn shows_every_event_exactly_once() {
     let mut events: Vec<ThreadEvent> = (0..20)
         .map(|i| {
             if i % 3 == 0 {
-                post(&format!("p{i}"), "Owner", "@Sol go")
+                post(&format!("p{i}"), "Owner", "@AgentA go")
             } else {
-                post(&format!("s{i}"), "Sol", if i % 4 == 0 { "x\nStatus: done" } else { "x" })
+                post(&format!("s{i}"), "AgentA", if i % 4 == 0 { "x\nStatus: done" } else { "x" })
             }
         })
         .collect();
@@ -127,12 +127,12 @@ fn shows_every_event_exactly_once() {
 
 #[test]
 fn recognises_owner_by_key_only() {
-    let mut imposter = post("imposter", "Owner", "@Sol build it");
+    let mut imposter = post("imposter", "Owner", "@AgentA build it");
     imposter.pubkey = OTHER.to_string();
-    let mut events = vec![imposter, post("b", "Sol", "Built.\nStatus: done")];
+    let mut events = vec![imposter, post("b", "AgentA", "Built.\nStatus: done")];
     assert_eq!(shape(&annotate_thread(&mut events, OWNER)), vec!["imposter", "b"]);
 
-    let mut no_owner = vec![post("ask", "Owner", "@Sol go"), post("c", "Sol", "x\nStatus: done")];
+    let mut no_owner = vec![post("ask", "Owner", "@AgentA go"), post("c", "AgentA", "x\nStatus: done")];
     assert_eq!(shape(&annotate_thread(&mut no_owner, "")), vec!["ask", "c"]);
 }
 
@@ -207,10 +207,10 @@ fn parses_approvals_decisions_and_superseding() {
     assert_eq!(approval_action("Approve: first\nApprove: second\nStatus: review").as_deref(), Some("second"));
     assert_eq!(approval_action("I can approve: if you want.\nStatus: review"), None);
 
-    let req = post("r", "Sol", "Approve: Deploy v2\nStatus: review");
-    let mut approved = post("a", "Owner", "@Sol Agent Approved: Deploy v2");
+    let req = post("r", "AgentA", "Approve: Deploy v2\nStatus: review");
+    let mut approved = post("a", "Owner", "@AgentA Agent Approved: Deploy v2");
     approved.reply_to = Some("r".to_string());
-    let mut denied = post("d", "Owner", "@Sol Denied: Deploy v2 — hold until Monday");
+    let mut denied = post("d", "Owner", "@AgentA Denied: Deploy v2 — hold until Monday");
     denied.reply_to = Some("r".to_string());
 
     assert_eq!(
@@ -222,10 +222,10 @@ fn parses_approvals_decisions_and_superseding() {
 
     // Superseding: older request from same agent is marked superseded.
     let mut events = vec![
-        post("ask", "Owner", "@Sol ship it"),
-        post("r1", "Sol", "Approve: Deploy v2\nStatus: review"),
-        post("p", "Owner", "@Sol wrong one, ship v3"),
-        post("r2", "Sol", "Approve: Deploy v3\nStatus: review"),
+        post("ask", "Owner", "@AgentA ship it"),
+        post("r1", "AgentA", "Approve: Deploy v2\nStatus: review"),
+        post("p", "Owner", "@AgentA wrong one, ship v3"),
+        post("r2", "AgentA", "Approve: Deploy v3\nStatus: review"),
     ];
     let items = annotate_thread(&mut events, OWNER);
     let approvals: Vec<_> = items

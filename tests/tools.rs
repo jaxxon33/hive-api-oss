@@ -116,7 +116,7 @@ async fn people_skip_the_owner_and_archived_agents_and_flag_agents() {
         ..FakeRelay::default()
     });
     // Agent pubkeys are cached by name for the process: names unique to this test.
-    write_agent(&h, "pal", &live, "BUZZ_ACP_DISPLAY_NAME=Sol\n");
+    write_agent(&h, "pal", &live, "BUZZ_ACP_DISPLAY_NAME=AgentB\n");
     write_agent(&h, "gone", &archived, "BUZZ_UI_ARCHIVED=true\n");
     assert_eq!(get(&h.app, "/api/people", &[]).await.status, StatusCode::UNAUTHORIZED);
     // The member directory is the owner's: no paired device, whatever its scope.
@@ -134,7 +134,7 @@ async fn people_skip_the_owner_and_archived_agents_and_flag_agents() {
     assert_eq!(
         reply.json(),
         json!({"members": [
-            {"pubkey": live, "role": "member", "label": "Sol", "isAgent": true},
+            {"pubkey": live, "role": "member", "label": "AgentB", "isAgent": true},
             {"pubkey": human, "role": "admin", "label": "Will", "isAgent": false}
         ]})
     );
@@ -173,15 +173,15 @@ async fn dm_lookup_uses_the_relay_participant_hash_and_reports_hidden() {
 #[tokio::test]
 async fn agents_report_the_real_unit_and_whether_it_can_restart() {
     let units = FakeUnits::with(&[
-        ("buzz-isolated-fizz", ENABLED),
+        ("buzz-isolated-agent-a", ENABLED),
         ("buzz-acp@fizz", DISABLED),
-        ("buzz-acp@sol", FAILED),
+        ("buzz-acp@agent-b", FAILED),
         ("buzz-acp@nora", DISABLED),
         ("buzz-acp@old", ENABLED),
     ]);
     let h = harness_with_units(|_| FakeRelay::default(), units);
-    write_agent(&h, "fizz", &"f1".repeat(32), "");
-    write_agent(&h, "sol", &"f2".repeat(32), "");
+    write_agent(&h, "agent-a", &"f1".repeat(32), "");
+    write_agent(&h, "agent-b", &"f2".repeat(32), "");
     write_agent(&h, "nora", &"f3".repeat(32), "");
     write_agent(&h, "old", &"f4".repeat(32), "BUZZ_UI_ARCHIVED=true\n");
     let reply = get(&h.app, "/api/agents", &[]).await;
@@ -202,20 +202,20 @@ async fn agents_report_the_real_unit_and_whether_it_can_restart() {
     assert_eq!(
         agents,
         vec![
-            ("fizz".into(), "buzz-isolated-fizz".into(), true, "active".into()),
+            ("agent-a".into(), "buzz-isolated-agent-a".into(), true, "active".into()),
+            ("agent-b".into(), "buzz-acp@agent-b".into(), true, "failed".into()),
             ("nora".into(), "buzz-acp@nora".into(), false, "inactive".into()),
             ("old".into(), "buzz-acp@old".into(), false, "active".into()),
-            ("sol".into(), "buzz-acp@sol".into(), true, "failed".into()),
         ]
     );
 }
 
 #[tokio::test]
 async fn restart_refuses_everything_but_the_owner_before_running_anything() {
-    let units = FakeUnits::with(&[("buzz-acp@sol", ENABLED)]);
+    let units = FakeUnits::with(&[("buzz-acp@agent-b", ENABLED)]);
     let h = harness_with_units(|_| FakeRelay::default(), units.clone());
-    write_agent(&h, "sol", &"f2".repeat(32), "");
-    let path = "/api/agents/sol/restart";
+    write_agent(&h, "agent-b", &"f2".repeat(32), "");
+    let path = "/api/agents/agent-b/restart";
     let body = json!({});
     // "require sign-in" is off by default, and restart still needs the owner.
     let anonymous = post(&h.app, path, &[("x-buzz-triage", "1")], &body).await;
@@ -242,20 +242,20 @@ async fn restart_refuses_everything_but_the_owner_before_running_anything() {
 #[tokio::test]
 async fn restart_checks_the_agent_then_runs_one_fixed_unit_with_a_cooldown() {
     let units = FakeUnits::with(&[
-        ("buzz-isolated-fizz", ENABLED),
+        ("buzz-isolated-agent-a", ENABLED),
         ("buzz-acp@fizz", DISABLED),
-        ("buzz-acp@sol", FAILED),
+        ("buzz-acp@agent-b", FAILED),
         ("buzz-acp@nora", DISABLED),
         ("buzz-acp@old", ENABLED),
     ]);
     let h = harness_with_units(|_| FakeRelay::default(), units.clone());
-    write_agent(&h, "fizz", &"f1".repeat(32), "");
-    write_agent(&h, "sol", &"f2".repeat(32), "");
+    write_agent(&h, "agent-a", &"f1".repeat(32), "");
+    write_agent(&h, "agent-b", &"f2".repeat(32), "");
     write_agent(&h, "nora", &"f3".repeat(32), "");
     write_agent(&h, "old", &"f4".repeat(32), "BUZZ_UI_ARCHIVED=true\n");
     let restart = |name: &str| format!("/api/agents/{name}/restart");
     for (name, status) in [
-        ("Sol", StatusCode::BAD_REQUEST),
+        ("AgentB", StatusCode::BAD_REQUEST),
         ("ghost", StatusCode::NOT_FOUND),
         ("old", StatusCode::CONFLICT),
         ("nora", StatusCode::CONFLICT),
@@ -265,14 +265,14 @@ async fn restart_checks_the_agent_then_runs_one_fixed_unit_with_a_cooldown() {
     }
     assert!(units.restarts().is_empty());
 
-    let fizz = signed(&h, Method::POST, &restart("fizz"), Some("{}")).await;
+    let fizz = signed(&h, Method::POST, &restart("agent-a"), Some("{}")).await;
     assert_eq!(fizz.status, StatusCode::OK, "{}", fizz.error());
-    assert_eq!(fizz.json(), json!({"restarted": true, "name": "fizz", "unit": "buzz-isolated-fizz"}));
-    let sol = signed(&h, Method::POST, &restart("sol"), Some("{}")).await;
-    assert_eq!(sol.json()["unit"], "buzz-acp@sol", "a failed but enabled unit is the recovery case");
-    let again = signed(&h, Method::POST, &restart("fizz"), Some("{}")).await;
+    assert_eq!(fizz.json(), json!({"restarted": true, "name": "agent-a", "unit": "buzz-isolated-agent-a"}));
+    let sol = signed(&h, Method::POST, &restart("agent-b"), Some("{}")).await;
+    assert_eq!(sol.json()["unit"], "buzz-acp@agent-b", "a failed but enabled unit is the recovery case");
+    let again = signed(&h, Method::POST, &restart("agent-a"), Some("{}")).await;
     assert_eq!(again.status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(units.restarts(), vec!["buzz-isolated-fizz".to_string(), "buzz-acp@sol".to_string()]);
+    assert_eq!(units.restarts(), vec!["buzz-isolated-agent-a".to_string(), "buzz-acp@agent-b".to_string()]);
 }
 
 #[tokio::test]
@@ -289,15 +289,15 @@ async fn one_restart_at_a_time() {
             })
         }
     }
-    let units = FakeUnits::with(&[("buzz-acp@sol", ENABLED), ("buzz-acp@luna", ENABLED)]);
+    let units = FakeUnits::with(&[("buzz-acp@agent-b", ENABLED), ("buzz-acp@luna", ENABLED)]);
     let h = harness_with_units(|_| FakeRelay::default(), Arc::new(Slow(units.clone())));
-    write_agent(&h, "sol", &"f2".repeat(32), "");
+    write_agent(&h, "agent-b", &"f2".repeat(32), "");
     write_agent(&h, "luna", &"f5".repeat(32), "");
-    let (first, second) = tokio::join!(signed(&h, Method::POST, "/api/agents/sol/restart", Some("{}")), async {
+    let (first, second) = tokio::join!(signed(&h, Method::POST, "/api/agents/agent-b/restart", Some("{}")), async {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         signed(&h, Method::POST, "/api/agents/luna/restart", Some("{}")).await
     });
     assert_eq!(first.status, StatusCode::OK, "{}", first.error());
     assert_eq!(second.status, StatusCode::CONFLICT, "{}", second.error());
-    assert_eq!(units.restarts(), vec!["buzz-acp@sol".to_string()]);
+    assert_eq!(units.restarts(), vec!["buzz-acp@agent-b".to_string()]);
 }

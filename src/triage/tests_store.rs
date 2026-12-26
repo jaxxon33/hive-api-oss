@@ -215,14 +215,14 @@ fn with(mut base: Value, patch: Value) -> Value {
 }
 
 fn batch(item: Value) -> Result<Vec<ProposalInput>, String> {
-    parse_proposal_batch(&json!({"proposals": [item]}), "fizz", now()).map_err(|e| e.0)
+    parse_proposal_batch(&json!({"proposals": [item]}), "agent-a", now()).map_err(|e| e.0)
 }
 
 #[test]
 fn proposal_batches_settle_needs_evidence_truncated_or_open_questions_become_uncertain() {
     let items = batch(proposal_json()).expect("batch");
     assert_eq!(items[0].mark.verdict, ProposalVerdict::Settle);
-    assert_eq!(items[0].mark.by, "fizz");
+    assert_eq!(items[0].mark.by, "agent-a");
     assert!(batch(with(proposal_json(), json!({"evidence": []}))).expect_err("evidence").contains("evidence"));
     assert_eq!(
         batch(with(proposal_json(), json!({"truncated": true}))).expect("t")[0].mark.verdict,
@@ -237,8 +237,8 @@ fn proposal_batches_settle_needs_evidence_truncated_or_open_questions_become_unc
         ProposalVerdict::Keep
     );
     assert!(batch(with(proposal_json(), json!({"verdict": "delete"}))).is_err());
-    assert!(parse_proposal_batch(&json!({"proposals": []}), "fizz", now()).is_err());
-    assert!(parse_proposal_batch(&json!({"proposals": vec![proposal_json(); 51]}), "fizz", now()).is_err());
+    assert!(parse_proposal_batch(&json!({"proposals": []}), "agent-a", now()).is_err());
+    assert!(parse_proposal_batch(&json!({"proposals": vec![proposal_json(); 51]}), "agent-a", now()).is_err());
     // The public triage action parser never accepts a proposal.
     assert_eq!(parse(json!({"action":"propose","items":[proposal_json()]})), Err("unknown action".into()));
     // Clients cannot supply the server-side "current" map for accept.

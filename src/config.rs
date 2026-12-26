@@ -23,6 +23,9 @@ pub struct Config {
     /// Agents the New Project screen offers as one "Core team" pick
     /// (`HIVE_CORE_AGENTS`, comma-separated hex pubkeys).
     pub core_agents: Vec<String>,
+    /// Optional preferred display order for agent names (`HIVE_AGENT_ORDER`,
+    /// comma-separated lowercase names). Remaining agents sort alphabetically.
+    pub agent_order: Vec<String>,
     /// Display label for the owner in thread labels.
     pub owner_label: String,
     /// Public origins the API is served from, without trailing slashes.
@@ -236,6 +239,12 @@ impl Config {
             .filter(|a| !a.is_empty())
             .map(|a| assert_hex64(a, "core agent"))
             .collect::<Res<Vec<_>>>()?;
+        let agent_order = nonempty(lookup, "HIVE_AGENT_ORDER")
+            .unwrap_or_default()
+            .split(',')
+            .map(|name| name.trim().to_ascii_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect();
         let home = nonempty(lookup, "HOME").map(PathBuf::from);
         let state_base = match first(lookup, &["HIVE_STATE_DIR", "BUZZ_UI_STATE_DIR"]) {
             Some(dir) => PathBuf::from(dir),
@@ -275,6 +284,7 @@ impl Config {
             owner_pubkey,
             owner_aliases,
             core_agents,
+            agent_order,
             owner_label: nonempty(lookup, "HIVE_OWNER_LABEL").unwrap_or_else(|| "Owner".into()),
             public_origins,
             relay_url: first(lookup, &["HIVE_RELAY_URL", "BUZZ_RELAY_URL"]).unwrap_or_default(),
@@ -336,6 +346,7 @@ impl Config {
             owner_pubkey: "7".repeat(64),
             owner_aliases: Vec::new(),
             core_agents: Vec::new(),
+            agent_order: Vec::new(),
             owner_label: "Owner".into(),
             public_origins: vec!["https://hive.example.test".into()],
             relay_url: "wss://relay.example.test".into(),
@@ -462,14 +473,14 @@ mod tests {
         let cfg = Config::from_lookup(&lookup(HashMap::from(base))).expect("config");
         assert!(cfg.desktop.is_none() && cfg.desktop_warning.is_none());
         let mut partial = HashMap::from(base);
-        partial.insert("HIVE_DESKTOP_SSH_HOST", "vm130.example");
+        partial.insert("HIVE_DESKTOP_SSH_HOST", "desktop.example");
         let cfg = Config::from_lookup(&lookup(partial.clone())).expect("config");
         assert!(cfg.desktop.is_none() && cfg.desktop_warning.is_some());
         partial.insert("HIVE_DESKTOP_SSH_KEY", "/var/lib/hive-api/desktop_owner_key");
         partial.insert("HIVE_DESKTOP_KNOWN_HOSTS", "/etc/hive-api/desktop_known_hosts");
         let cfg = Config::from_lookup(&lookup(partial.clone())).expect("config");
         let desktop = cfg.desktop.expect("on");
-        assert_eq!((desktop.user.as_str(), desktop.host.as_str()), ("hive-desktop", "vm130.example"));
+        assert_eq!((desktop.user.as_str(), desktop.host.as_str()), ("hive-desktop", "desktop.example"));
         partial.insert("HIVE_DESKTOP_SSH_USER", "viewer");
         let cfg = Config::from_lookup(&lookup(partial.clone())).expect("config");
         assert_eq!(cfg.desktop.map(|d| d.user), Some("viewer".to_string()));
@@ -517,5 +528,18 @@ mod tests {
         ] {
             assert!(desktop_control_origin(&|_| Some(bad.into())).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn agent_order_parses_comma_separated_names() {
+        let env = HashMap::from([
+            ("DATABASE_URL", "postgres://x"),
+            ("HIVE_COMMUNITY_ID", COMMUNITY),
+            ("HIVE_OWNER_PUBKEY", "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"),
+            ("HIVE_STATE_DIR", "/s"),
+            ("HIVE_AGENT_ORDER", " Worker-B , , worker-a "),
+        ]);
+        let cfg = Config::from_lookup(&lookup(env)).expect("config");
+        assert_eq!(cfg.agent_order, vec!["worker-b", "worker-a"]);
     }
 }

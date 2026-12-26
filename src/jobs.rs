@@ -243,7 +243,7 @@ mod tests {
     fn example_inventory_is_valid_and_local_jobs_stay_on_systemd() {
         let jobs = parse_inventory(include_bytes!("../deploy/jobs.example.json")).unwrap();
         assert_eq!(jobs.len(), 3);
-        let invalid = json!([{"id":"test","name":"Test","host":"m5","schedule":"test","kind":"launchd","unit":"test","local":true,"controllable":false}]);
+        let invalid = json!([{"id":"test","name":"Test","host":"workstation.example","schedule":"test","kind":"launchd","unit":"test","local":true,"controllable":false}]);
         assert!(parse_inventory(&serde_json::to_vec(&invalid).unwrap()).is_err());
     }
     #[tokio::test]

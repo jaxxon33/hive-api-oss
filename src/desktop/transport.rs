@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn the_argv_is_fixed_and_built_only_from_validated_settings() {
-        let settings = DesktopSettings::new("vm130.example", "hive-desktop", "/k/key".into(), "/k/known".into())
+        let settings = DesktopSettings::new("desktop.example", "hive-desktop", "/k/key".into(), "/k/known".into())
             .expect("settings");
         let args: Vec<String> = ssh_args(&settings).iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
@@ -206,7 +206,7 @@ mod tests {
                 "-o",
                 "UserKnownHostsFile=/k/known",
                 "-T",
-                "hive-desktop@vm130.example"
+                "hive-desktop@desktop.example"
             ]
         );
         assert_eq!(SSH_PROGRAM, "/usr/bin/ssh");
