@@ -209,7 +209,13 @@ pub fn agent_quotas(roster: &str, usage: Option<&UsagePayload>, now: i64) -> Vec
             };
             let Some(provider) = pool.provider.as_deref() else { return Some(AgentQuota { free: true, ..base }) };
             let windows = usage.and_then(|u| pool_windows(u, provider, pool.label_prefix.as_deref()));
-            let Some(windows) = windows else { return Some(base) };
+            let Some(mut windows) = windows else { return Some(base) };
+            // A cached reading can outlive its reset. It no longer measures
+            // available capacity, even if another window is still current.
+            windows.retain(|w| w.reset_ms().is_none_or(|at| at > now));
+            if windows.is_empty() {
+                return Some(base);
+            }
             let (left, blocked, resets_at, window_seconds) = metered(&windows, now);
             Some(AgentQuota { left, blocked, resets_at, window_seconds, ..base })
         })
@@ -309,6 +315,19 @@ mod tests {
             usage(vec![provider("claude-code", UsageProviderStatus::Ok, vec![metric("5h window", 99.0, FIVE_H, -60)])]);
         let q = agent_quotas(&roster(&[(A, "claude")]), Some(&u), NOW);
         assert!(!q[0].blocked);
+        assert_eq!(q[0].left, None);
+    }
+
+    #[test]
+    fn expired_week_does_not_mask_current_short_window() {
+        let u = usage(vec![provider(
+            "claude-code",
+            UsageProviderStatus::Ok,
+            vec![metric("Weekly", 100.0, WEEK, 0), metric("5h window", 25.0, FIVE_H, 60)],
+        )]);
+        let q = agent_quotas(&roster(&[(A, "claude")]), Some(&u), NOW);
+        assert!(!q[0].blocked);
+        assert_eq!(q[0].left, Some(75.0));
     }
 
     #[test]
