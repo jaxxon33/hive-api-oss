@@ -15,4 +15,6 @@ COPY --from=build /src/target/release/hive-api /usr/local/bin/hive-api
 USER hive
 ENV HIVE_STATE_DIR=/state HIVE_BIND_HOST=0.0.0.0 HIVE_PORT=3192
 EXPOSE 3192
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD ["bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/$HIVE_PORT; printf 'GET /api/version HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3; head -n1 <&3 | grep -q ' 200 '"]
 ENTRYPOINT ["/usr/local/bin/hive-api"]
