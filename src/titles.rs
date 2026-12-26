@@ -24,6 +24,10 @@ use crate::triage::model::{TriagePayload, TriageStatus};
 
 /// Longest title kept, in code points.
 pub const TITLE_MAX_CHARS: usize = 60;
+/// Maximum saved titles kept in `titles.json` before pruning oldest entries.
+pub const MAX_SAVED_TITLES: usize = 5_000;
+/// Maximum pending threads queued at once.
+const MAX_PENDING_TITLES: usize = 1_000;
 /// Settled threads are titled only when active this recently.
 const SETTLED_WINDOW_MS: i64 = 2 * 24 * 60 * 60 * 1000;
 /// After a failed attempt, wait this long before trying the thread again.
@@ -95,6 +99,7 @@ impl TitleService {
     /// Put saved titles on `payload` threads and queue the ones that need one.
     pub fn apply(&self, payload: &mut TriagePayload, now: i64) {
         let mut inner = self.lock();
+        inner.retry_after.retain(|_, &mut at| at > now);
         let mut queued = false;
         for thread in &mut payload.threads {
             let saved = inner.titles.get(&thread.root_id);
@@ -113,6 +118,20 @@ impl TitleService {
             }
             let pending = Pending { count: thread.count, last_at_ms, channel_name: thread.channel_name.clone() };
             if inner.pending.get(&thread.root_id) != Some(&pending) {
+                if inner.pending.len() >= MAX_PENDING_TITLES && !inner.pending.contains_key(&thread.root_id) {
+                    if let Some(oldest_key) = inner
+                        .pending
+                        .iter()
+                        .min_by(|a, b| a.1.last_at_ms.cmp(&b.1.last_at_ms).then(a.0.cmp(b.0)))
+                        .map(|(k, _)| k.clone())
+                    {
+                        if inner.pending[&oldest_key].last_at_ms < pending.last_at_ms {
+                            inner.pending.remove(&oldest_key);
+                        } else {
+                            continue;
+                        }
+                    }
+                }
                 inner.pending.insert(thread.root_id.clone(), pending);
                 queued = true;
             }
@@ -139,6 +158,7 @@ impl TitleService {
         inner.retry_after.remove(root);
         inner.in_flight = None;
         inner.titles.insert(root.to_string(), entry);
+        prune_titles_map(&mut inner.titles, MAX_SAVED_TITLES);
     }
 
     fn failed(&self, root: &str, now: i64) {
@@ -151,7 +171,8 @@ impl TitleService {
         TitleFile { titles: self.lock().titles.clone() }
     }
 
-    fn load(&self, file: TitleFile) {
+    fn load(&self, mut file: TitleFile) {
+        prune_titles_map(&mut file.titles, MAX_SAVED_TITLES);
         self.lock().titles = file.titles;
     }
 
@@ -367,6 +388,19 @@ impl TitleModel {
     }
 }
 
+fn prune_titles_map(titles: &mut BTreeMap<String, TitleEntry>, max_entries: usize) {
+    if titles.len() <= max_entries {
+        return;
+    }
+    let overflow = titles.len() - max_entries;
+    let mut ordered: Vec<(i64, String)> =
+        titles.iter().map(|(root, entry)| (parse_ms(&entry.at).unwrap_or(i64::MIN), root.clone())).collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    for (_, root) in ordered.into_iter().take(overflow) {
+        titles.remove(&root);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +466,18 @@ mod tests {
         }
         let order: Vec<String> = std::iter::from_fn(|| service.next().map(|(root, _)| root)).collect();
         assert_eq!(order, ["r2", "r3", "r1"]);
+    }
+
+    #[test]
+    fn prune_titles_map_evicts_oldest_entries_above_cap() {
+        let mut map = BTreeMap::new();
+        map.insert("a".into(), TitleEntry { title: "Oldest".into(), count: 1, at: iso_ms(1_000) });
+        map.insert("b".into(), TitleEntry { title: "Middle".into(), count: 1, at: iso_ms(2_000) });
+        map.insert("c".into(), TitleEntry { title: "Newest".into(), count: 1, at: iso_ms(3_000) });
+        prune_titles_map(&mut map, 2);
+        assert_eq!(map.len(), 2);
+        assert!(!map.contains_key("a"));
+        assert!(map.contains_key("b"));
+        assert!(map.contains_key("c"));
     }
 }
