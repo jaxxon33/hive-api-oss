@@ -24,9 +24,41 @@ use crate::triage::store::{
 };
 use crate::triage::store_io::{read_triage_store, update_triage_store};
 
-/// The full list is ~1.5 MB of JSON with a large backlog and nothing upstream
-/// compresses route responses, so gzip it here when the client accepts it.
-fn triage_json<T: Serialize>(headers: &HeaderMap, body: &T) -> Response {
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|item| {
+            let mut parts = item.split(';').map(str::trim);
+            parts.next().is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                && parts.all(|part| {
+                    part.split_once('=').is_some_and(|(key, value)| {
+                        key.trim().eq_ignore_ascii_case("q")
+                            && value.trim().parse::<f32>().is_ok_and(|q| q > 0.0 && q <= 1.0)
+                    })
+                })
+        })
+}
+
+/// A full backlog can exceed 1.5 MB. Limit concurrent encoders, and keep
+/// their permits until the CPU work ends even if a client disconnects.
+async fn triage_json<T: Serialize + Send + 'static>(headers: &HeaderMap, body: T) -> Response {
+    static ENCODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let gzip = accepts_gzip(headers);
+    let Ok(permit) = ENCODERS.acquire().await else {
+        return fail(503, "triage encoder unavailable");
+    };
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        encode_triage(gzip, &body)
+    })
+    .await
+    .unwrap_or_else(|_| fail(500, "could not encode the triage response"))
+}
+
+fn encode_triage<T: Serialize>(gzip: bool, body: &T) -> Response {
     let json = match serde_json::to_vec(body) {
         Ok(json) => json,
         Err(error) => return fail(500, error),
@@ -36,12 +68,8 @@ fn triage_json<T: Serialize>(headers: &HeaderMap, body: &T) -> Response {
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::VARY, "Accept-Encoding");
-    let accepts_gzip = headers
-        .get(header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|t| t == "gzip"));
     let mut payload = json;
-    if accepts_gzip {
+    if gzip {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         if encoder.write_all(&payload).is_ok() {
             if let Ok(zipped) = encoder.finish() {
@@ -72,8 +100,8 @@ pub async fn get_triage(
             Err(error) => return fail(500, error),
         };
     if first_param(&params, "summary").is_some_and(|v| !v.is_empty()) {
-        return triage_json(
-            &headers,
+        return encode_triage(
+            accepts_gzip(&headers),
             &json!({
                 "revision": payload.revision,
                 "generatedAt": payload.generated_at,
@@ -83,9 +111,9 @@ pub async fn get_triage(
     }
     state.titles.apply(&mut payload, now);
     if first_param(&params, "view").as_deref() == Some("compact") {
-        return triage_json(&headers, &compact_payload(&payload));
+        return triage_json(&headers, compact_payload(&payload)).await;
     }
-    triage_json(&headers, &payload)
+    triage_json(&headers, payload).await
 }
 
 /// The owner's triage changes. Proposal (bearer) credentials are always
@@ -178,12 +206,12 @@ pub async fn post_triage(
         Err(error) => return fail(500, error),
     };
     if refused.is_empty() {
-        return triage_json(&headers, &payload);
+        return triage_json(&headers, payload).await;
     }
     match serde_json::to_value(&payload) {
         Ok(Value::Object(mut map)) => {
             map.insert("refused".into(), json!(refused));
-            triage_json(&headers, &Value::Object(map))
+            triage_json(&headers, Value::Object(map)).await
         }
         _ => fail(500, "could not encode the triage payload"),
     }
@@ -263,4 +291,61 @@ pub async fn post_proposals(State(state): State<AppState>, headers: HeaderMap, b
         })
         .collect();
     json_no_store(StatusCode::OK, &json!({ "recorded": recorded, "stale": stale }))
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+    use axum::http::HeaderValue;
+    use http_body_util::BodyExt;
+    use std::io::Read;
+
+    #[test]
+    fn gzip_requires_an_accepted_coding() {
+        for (value, expected) in [
+            ("gzip;q=0", false),
+            ("br, gzip; q=0.000", false),
+            ("x-gzip-other", false),
+            ("br;extension=gzip", false),
+            ("gzip;q=invalid", false),
+            ("br, GZip; q=0.5", true),
+            ("gzip", true),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.append(header::ACCEPT_ENCODING, HeaderValue::from_static("deflate"));
+            headers.append(header::ACCEPT_ENCODING, HeaderValue::from_static(value));
+            assert_eq!(accepts_gzip(&headers), expected, "{value}");
+        }
+    }
+
+    #[tokio::test]
+    async fn large_responses_encode_off_the_request_thread_and_round_trip() {
+        struct Backlog(std::thread::ThreadId, String);
+        impl Serialize for Backlog {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                assert_ne!(std::thread::current().id(), self.0);
+                serializer.serialize_str(&self.1)
+            }
+        }
+        let data = "thread".repeat(250_000);
+        for coding in ["gzip", "gzip;q=0"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(coding));
+            let response = triage_json(&headers, Backlog(std::thread::current().id(), data.clone())).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::VARY], "Accept-Encoding");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let gzip = coding == "gzip";
+            assert_eq!(response.headers().contains_key(header::CONTENT_ENCODING), gzip);
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let decoded = if gzip {
+                let mut raw = Vec::new();
+                flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut raw).unwrap();
+                raw
+            } else {
+                bytes.to_vec()
+            };
+            assert_eq!(serde_json::from_slice::<String>(&decoded).unwrap(), data);
+        }
+    }
 }
