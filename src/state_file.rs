@@ -57,6 +57,8 @@ async fn write_private_file(path: &Path, bytes: &[u8]) -> Res<()> {
     options.mode(0o600);
     let mut file = options.open(path).await?;
     file.write_all(bytes).await?;
+    // Tokio can defer the last write error. Surface it before syncing and renaming the file.
+    file.flush().await?;
     file.sync_all().await?;
     Ok(())
 }
