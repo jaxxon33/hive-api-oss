@@ -12,8 +12,8 @@ use crate::config::Config;
 use crate::jstime::{iso_ms, now_ms};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const CACHE_MS: i64 = 300_000;
-const ERROR_CACHE_MS: i64 = 45_000;
+const CACHE_SECONDS: u32 = 300;
+const ERROR_CACHE_SECONDS: u32 = 45;
 
 struct Cached {
     expires: i64,
@@ -56,7 +56,11 @@ impl UsageService {
     /// flight is shared.
     pub async fn get(&self, config: &Config, fresh: bool) -> UsagePayload {
         let Some(url) = config.usage_source_url.as_deref() else {
-            return UsagePayload { refreshed_at: iso_ms(now_ms()), cache_seconds: 300, providers: Vec::new() };
+            return UsagePayload {
+                refreshed_at: iso_ms(now_ms()),
+                cache_seconds: CACHE_SECONDS,
+                providers: Vec::new(),
+            };
         };
         let requested = now_ms();
         if !fresh {
@@ -77,11 +81,10 @@ impl UsageService {
             }
         }
         let payload = self.poll_source(url, config.usage_source_token.as_deref()).await;
-        let degraded = payload.providers.iter().any(|p| p.status == UsageProviderStatus::Error);
         if let Ok(mut cache) = self.cache.lock() {
             let now = now_ms();
             *cache = Some(Cached {
-                expires: now + if degraded { ERROR_CACHE_MS } else { CACHE_MS },
+                expires: now + i64::from(payload.cache_seconds) * 1_000,
                 polled_at: now,
                 payload: payload.clone(),
             });
@@ -97,23 +100,29 @@ impl UsageService {
             Err(error) => Err(error),
         };
         let providers = match providers {
-            Ok(providers) => providers.into_iter().map(|p| self.with_stale_fallback(p)).collect(),
+            Ok(providers) => providers,
             Err(error) => {
                 let last_good: Vec<UsageProvider> =
                     self.last_good.lock().map(|last| last.values().cloned().collect()).unwrap_or_default();
                 if last_good.is_empty() {
                     vec![note_error("usage-source", "Usage feed", "", &error)]
                 } else {
-                    let mut stale: Vec<UsageProvider> = last_good
-                        .into_iter()
-                        .map(|p| self.with_stale_fallback(note_error(&p.id, &p.label, &p.scope, &error)))
-                        .collect();
+                    let mut stale: Vec<UsageProvider> =
+                        last_good.into_iter().map(|p| note_error(&p.id, &p.label, &p.scope, &error)).collect();
                     stale.sort_by(|a, b| a.id.cmp(&b.id));
                     stale
                 }
             }
         };
-        UsagePayload { refreshed_at: iso_ms(now_ms()), cache_seconds: 300, providers }
+        // A fallback displays the previous successful status. Choose the retry
+        // interval from the actual poll before substituting cached readings.
+        let cache_seconds = if providers.iter().any(|p| p.status == UsageProviderStatus::Error) {
+            ERROR_CACHE_SECONDS
+        } else {
+            CACHE_SECONDS
+        };
+        let providers = providers.into_iter().map(|p| self.with_stale_fallback(p)).collect();
+        UsagePayload { refreshed_at: iso_ms(now_ms()), cache_seconds, providers }
     }
 
     fn with_stale_fallback(&self, provider: UsageProvider) -> UsageProvider {
@@ -196,9 +205,52 @@ mod tests {
         config.usage_source_token = Some("fixture-feed-token".into());
         let payload = UsageService::new().get(&config, false).await;
         server.abort();
+        assert_eq!(payload.cache_seconds, 300);
         assert_eq!(payload.providers.len(), 1);
         assert_eq!(payload.providers[0].id, "custom-feed");
         assert_eq!(payload.providers[0].metrics[0].value, 42.0);
+    }
+
+    async fn assert_retry_after_failure(failure: Value) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new().route("/feed", get(move || async move { Json(failure) }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::for_tests(dir.path().to_path_buf());
+        config.usage_source_url = Some(format!("http://{address}/feed"));
+        let service = UsageService::new();
+        service.with_stale_fallback(UsageProvider {
+            id: "fixture".into(),
+            label: "Example".into(),
+            status: UsageProviderStatus::Ok,
+            scope: String::new(),
+            note: String::new(),
+            metrics: vec![UsageMetric::plain("Requests", 42.0, MetricUnit::Count)],
+        });
+        let payload = service.get(&config, false).await;
+        server.abort();
+        let shown = payload.providers.iter().find(|p| p.id == "fixture").unwrap();
+        assert_eq!(shown.metrics[0].value, 42.0);
+        assert!(shown.note.contains("last successful reading"));
+        let cache = service.cache.lock().unwrap();
+        let cached = cache.as_ref().unwrap();
+        assert_eq!(cached.expires - cached.polled_at, 45_000);
+        assert_eq!(payload.cache_seconds, 45);
+    }
+
+    #[tokio::test]
+    async fn failed_feed_retries_early_even_with_a_saved_reading() {
+        assert_retry_after_failure(json!({"error": "unavailable"})).await;
+    }
+
+    #[tokio::test]
+    async fn partial_provider_failure_retries_early_even_with_a_saved_reading() {
+        assert_retry_after_failure(json!({"providers": [
+            {"id": "fixture", "status": "error", "metrics": []},
+            {"id": "other", "status": "ok", "metrics": []}
+        ]}))
+        .await;
     }
 
     #[test]
