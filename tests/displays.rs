@@ -468,3 +468,24 @@ async fn display_media_refuses_stored_svg_blobs() {
     let image = get(&app, &src, &[]).await;
     assert_eq!(image.status, StatusCode::NOT_FOUND, "stored SVG must be refused on display media");
 }
+
+#[tokio::test]
+async fn pairing_limit_follows_peer_across_ports_and_ignores_untrusted_headers() {
+    use axum::extract::ConnectInfo;
+    use axum::Extension;
+    use std::net::SocketAddr;
+
+    let (_h, app) = setup(None, true);
+    let path = "/api/displays/receiver/start";
+    for (address, forwarded, status) in [
+        ("192.0.2.1:1001", "192.0.2.5", StatusCode::OK),
+        ("192.0.2.1:1002", "192.0.2.6", StatusCode::OK),
+        ("192.0.2.1:1003", "192.0.2.7", StatusCode::TOO_MANY_REQUESTS),
+        ("192.0.2.2:1001", "192.0.2.5", StatusCode::OK),
+    ] {
+        let peer: SocketAddr = address.parse().unwrap();
+        let request_app = app.clone().layer(Extension(ConnectInfo(peer)));
+        let reply = post(&request_app, path, &[("x-forwarded-for", forwarded)], &json!({})).await;
+        assert_eq!(reply.status, status);
+    }
+}

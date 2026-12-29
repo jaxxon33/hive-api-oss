@@ -117,7 +117,10 @@ async fn main() -> anyhow::Result<()> {
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("could not bind {addr}"))?;
     tracing::info!(%addr, "hive-api listening");
-    axum::serve(listener, app).with_graceful_shutdown(shutdown()).await.context("server error")
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(shutdown())
+        .await
+        .context("server error")
 }
 
 /// The relay's community for `HIVE_RELAY_HOST` (a fresh relay has one).
