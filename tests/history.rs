@@ -37,7 +37,9 @@ async fn state_with_feed(dir: &std::path::Path) -> AppState {
         "pools": {"one": {"title": "One", "provider": "one"}, "two": {"title": "Two", "provider": "two"}},
         "agents": [
             {"name": "B", "pubkey": id(2), "pool": "two", "fit": {"code": 1}, "_note": "private note"},
-            {"name": "A", "pubkey": id(1), "pool": "one", "fit": {"code": 1}}
+            {"name": "A", "pubkey": id(1), "pool": "one", "fit": {"code": 1}},
+            {"name": "C1", "pubkey": id(3), "pool": "one", "fit": {}, "rank_quota": true},
+            {"name": "C2", "pubkey": id(4), "pool": "one", "fit": {}}
         ]
     });
     std::fs::write(&roster, agents.to_string()).expect("roster");
@@ -87,9 +89,12 @@ async fn the_timer_saves_a_snapshot_and_the_routes_read_it() {
 
     let recommend = get(&app, "/api/history/recommend", &[]).await.json();
     let names: Vec<_> = recommend["agents"].as_array().expect("agents").iter().map(|a| a["name"].clone()).collect();
-    assert_eq!(names, [json!("A"), json!("B")]);
+    assert_eq!(names, [json!("A"), json!("C1"), json!("B")]);
+    assert_eq!(recommend["agents"][1]["fit"], json!({}));
+    assert_eq!(recommend["agents"][1]["usableHeadroom"], json!(60));
+    assert_eq!(recommend["notRanked"][0]["name"], json!("C2"));
     assert_eq!(recommend["agents"][0]["usableHeadroom"], json!(60));
-    assert_eq!(recommend["agents"][1]["status"], json!("unknown"));
+    assert_eq!(recommend["agents"][2]["status"], json!("unknown"));
 
     for route in ROUTES {
         let text = get(&app, route, &[]).await.json().to_string();

@@ -41,6 +41,9 @@ struct RosterAgent {
     /// Higher goes first among agents that share a pool.
     #[serde(default)]
     prefer: i64,
+    /// Show quota even with an empty fit table. This never grants work eligibility.
+    #[serde(default)]
+    rank_quota: bool,
     /// Work types and how well the agent does them (1 is best).
     fit: Option<BTreeMap<String, Value>>,
 }
@@ -119,7 +122,7 @@ pub struct Recommendations {
     pub history_since: Option<String>,
     /// Best first.
     pub agents: Vec<Recommendation>,
-    /// Agents whose roster entry lists no work types.
+    /// Agents excluded by the roster.
     pub not_ranked: Vec<NotRanked>,
 }
 
@@ -132,7 +135,7 @@ pub fn recommend(roster: &str, usage: &UsagePayload, summary: &Summary, now: i64
     for agent in roster.agents {
         let pubkey = agent.pubkey.to_ascii_lowercase();
         let Some(quota) = quotas.iter().find(|q| q.pubkey == pubkey) else { continue };
-        if agent.fit.as_ref().is_some_and(BTreeMap::is_empty) {
+        if !agent.rank_quota && agent.fit.as_ref().is_some_and(BTreeMap::is_empty) {
             let reason = "The roster lists no work for this agent.".to_string();
             not_ranked.push(NotRanked { name: agent.name, pubkey, reason });
             continue;

@@ -37,7 +37,9 @@ little to spare or a very small pool, `near-limit`, `unknown`, `blocked`.
   be used, because the 5-hour window caps it.
 - `projectionBasis: "pace"` means less than a day of history, so the number is a
   rough guess from this window alone. `stale` means the last refresh failed.
-- `notRanked` lists agents the roster gives no work. Do not pick them.
+- An empty `fit` normally puts an agent in `notRanked`. To show its quota in
+  the ranking for information, set `"rank_quota": true` on that roster entry.
+  Its `fit` stays empty. Skip it when assigning work.
 
 Dispatch, if you run it, ranks by how soon spare quota expires and by fit, so
 its first choice can differ. Both use the same rule for `blocked`.
