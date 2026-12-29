@@ -82,6 +82,8 @@ pub struct Config {
     /// `HIVE_DISPLAY_URL`: the address people open on a new display, when it is
     /// not the first public origin followed by `/tv`.
     pub display_url: Option<String>,
+    /// Only this direct peer may supply the address for the display pairing limit.
+    pub display_trusted_proxy: Option<std::net::IpAddr>,
     /// HTTPS origin of the worker-side owner control service. Public metadata
     /// only: hive-api never proxies its cookies, pictures or typed input.
     pub desktop_control_origin: Option<String>,
@@ -302,6 +304,9 @@ impl Config {
             desktop_control_origin: desktop_control_origin(lookup)?,
             display_bridge_url: display_bridge(lookup)?,
             display_url: nonempty(lookup, "HIVE_DISPLAY_URL"),
+            display_trusted_proxy: nonempty(lookup, "HIVE_DISPLAY_TRUSTED_PROXY")
+                .map(|s| s.parse().map_err(|_| Error::new("HIVE_DISPLAY_TRUSTED_PROXY must be an IP address")))
+                .transpose()?,
             require_auth: auth_mode == AuthMode::Require,
             auth_report: auth_mode == AuthMode::Report,
             web_dir: nonempty(lookup, "HIVE_WEB_DIR").map(PathBuf::from),
@@ -362,6 +367,7 @@ impl Config {
             desktop_control_origin: None,
             display_bridge_url: None,
             display_url: None,
+            display_trusted_proxy: None,
             require_auth: false,
             auth_report: false,
             web_dir: None,

@@ -1,10 +1,13 @@
 //! `/tv` and `/api/displays*`: show a picture, video or page on a TV
 //! (see [`crate::displays`] and `docs/DISPLAYS.md`).
 
+use std::net::{IpAddr, SocketAddr};
+
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::Response;
+use axum::Extension;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -52,9 +55,38 @@ pub async fn get_receiver() -> Response {
 }
 
 /// A new display asks for a code.
-pub async fn post_start(State(state): State<AppState>) -> Response {
-    let (token, code) = state.displays.start();
-    json_no_store(StatusCode::OK, &json!({ "token": token, "code": code }))
+pub async fn post_start(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> Response {
+    let key = match peer {
+        Some(Extension(ConnectInfo(addr))) => {
+            display_client(addr.ip(), state.config.display_trusted_proxy, &headers).to_string()
+        }
+        None => "unknown".to_string(),
+    };
+    match state.displays.try_start_for_client(&key) {
+        Ok((token, code)) => json_no_store(StatusCode::OK, &json!({ "token": token, "code": code })),
+        Err(error) => fail(error.status, error.message),
+    }
+}
+
+// A configured single-hop proxy must overwrite X-Forwarded-For or append the
+// real peer on the right. Never pick a caller-supplied address on the left.
+fn display_client(peer: IpAddr, proxy: Option<IpAddr>, headers: &HeaderMap) -> IpAddr {
+    let peer = peer.to_canonical();
+    if Some(peer) != proxy.map(|ip| ip.to_canonical()) {
+        return peer;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.rsplit(',').next()?.trim().parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
+        .unwrap_or(peer)
 }
 
 /// A display calls in with what it is doing and hears what to show.
@@ -238,4 +270,16 @@ pub async fn post_add(
         Ok(id) => json_no_store(StatusCode::OK, &json!({ "ok": true, "id": id })),
         Err(error) => fail(error.status, error.message),
     }
+}
+
+#[test]
+fn only_the_configured_proxy_can_supply_the_final_hop() {
+    let peer: IpAddr = "192.0.2.1".parse().unwrap();
+    let mut headers = HeaderMap::new();
+    headers.append("x-forwarded-for", "192.0.2.7".parse().unwrap());
+    headers.append("x-forwarded-for", "192.0.2.8, ::ffff:192.0.2.9".parse().unwrap());
+    assert_eq!(display_client(peer, Some(peer), &headers).to_string(), "192.0.2.9");
+    assert_eq!(display_client(peer, None, &headers), peer);
+    headers.append("x-forwarded-for", "invalid".parse().unwrap());
+    assert_eq!(display_client(peer, Some(peer), &headers), peer);
 }

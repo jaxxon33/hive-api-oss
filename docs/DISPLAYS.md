@@ -24,6 +24,15 @@ to hive-api:
 Set `HIVE_DISPLAY_URL` to the address people should type (default: the first
 `HIVE_PUBLIC_ORIGINS` entry followed by `/tv`).
 
+Pending codes expire after ten minutes. A third pending code from one address
+or a 65th overall returns HTTP 429. Existing codes stay valid.
+
+By default the server uses the direct peer IP. TVs behind a proxy share its
+limit. For a single trusted reverse proxy, set `HIVE_DISPLAY_TRUSTED_PROXY` to
+its IP only if it replaces `X-Forwarded-For` or appends the real source IP at
+the right. Missing or malformed final addresses share the proxy's limit.
+Devices behind the same NAT can still share a limit.
+
 ## What a display can and cannot do
 
 - Its token (`Authorization: Display …`) can only ask "what should I show?". It

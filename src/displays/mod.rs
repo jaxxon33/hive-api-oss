@@ -174,7 +174,7 @@ struct File {
 struct Pending {
     code: String,
     expires: i64,
-    client_key: Option<String>,
+    client_key: String,
 }
 
 #[derive(Clone)]
@@ -352,67 +352,29 @@ impl Displays {
 
     // ---- The display's side -------------------------------------------------
 
-    /// A new display asks for a code. Returns its token; it is worth nothing
-    /// until the owner types the code.
-    pub fn start(&self) -> (String, String) {
-        self.start_inner(None)
-            .expect("unscoped display start always allocates a slot")
-    }
-
-    /// Scoped display start enforcing a per-client pending cap so one caller
-    /// cannot flood `MAX_PENDING` and evict legitimate TV pairing codes off-screen.
+    /// Cap pending codes per client and globally without evicting another TV.
     pub fn try_start_for_client(&self, client_key: &str) -> Result<(String, String), ApiError> {
-        let trimmed = client_key.trim();
-        let scope = (!trimmed.is_empty()).then(|| trimmed.to_string());
-        self.start_inner(scope)
+        self.allocate(client_key.trim(), new_user_code)
     }
 
-    fn start_inner(&self, client_key: Option<String>) -> Result<(String, String), ApiError> {
+    fn allocate(&self, key: &str, mut generate: impl FnMut() -> String) -> Result<(String, String), ApiError> {
         let now = now_ms();
         let mut live = self.live();
         live.pending.retain(|_, p| p.expires > now);
-
-        if let Some(ref key) = client_key {
-            let active_for_client = live
-                .pending
-                .values()
-                .filter(|p| p.client_key.as_deref() == Some(key.as_str()))
-                .count();
-            if active_for_client >= MAX_PENDING_PER_CLIENT {
-                return Err(ApiError::new(
-                    429,
-                    "too many pending display codes from this client; try again shortly",
-                ));
-            }
+        if live.pending.values().filter(|p| p.client_key == key).count() >= MAX_PENDING_PER_CLIENT {
+            return Err(ApiError::new(429, "too many pending display codes from this client, try again shortly"));
         }
-
         if live.pending.len() >= MAX_PENDING {
-            if client_key.is_some() {
-                return Err(ApiError::new(
-                    429,
-                    "too many display pairing codes pending; try again shortly",
-                ));
-            }
-            if let Some(oldest) = live.pending.iter().min_by_key(|(_, p)| p.expires).map(|(k, _)| k.clone()) {
-                live.pending.remove(&oldest);
-            }
+            return Err(ApiError::new(429, "too many display pairing codes pending, try again shortly"));
         }
-
+        let code = (0..9)
+            .map(|_| generate())
+            .find(|candidate| !live.pending.values().any(|p| p.code == *candidate))
+            .ok_or_else(|| ApiError::new(503, "no unique display code available, try again shortly"))?;
         let token = hex::encode(random_bytes::<32>());
-        let mut code = new_user_code();
-        for _ in 0..8 {
-            if !live.pending.values().any(|p| p.code == code) {
-                break;
-            }
-            code = new_user_code();
-        }
         live.pending.insert(
             sha256_hex(&token),
-            Pending {
-                code: code.clone(),
-                expires: now + CODE_MS,
-                client_key,
-            },
+            Pending { code: code.clone(), expires: now + CODE_MS, client_key: key.to_string() },
         );
         Ok((token, code))
     }
@@ -858,5 +820,14 @@ mod anti_starvation_tests {
         let live = displays.live();
         assert_eq!(live.pending.len(), MAX_PENDING);
         assert!(live.pending.values().any(|p| p.code == first_code));
+    }
+
+    #[test]
+    fn exhausting_retries_never_inserts_a_duplicate_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let displays = Displays::new(dir.path().join("displays.json"), "https://example.invalid".into(), None);
+        let (_, code) = displays.try_start_for_client("first").unwrap();
+        assert_eq!(displays.allocate("second", || code.clone()).unwrap_err().status, 503);
+        assert_eq!(displays.live().pending.len(), 1);
     }
 }

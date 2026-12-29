@@ -112,6 +112,7 @@ so an existing env file keeps working. `.env.example` has placeholders.
 | `HIVE_UI_BASE_URL` | `UI_BASE_URL` | empty | Host-activity service for `/api/gx10/system`. |
 | `HIVE_OPENAI_COMPAT_BASE_URL` | `OPENAI_COMPAT_BASE_URL` | empty | Base URL shown for local agents without their own. |
 | `HIVE_DISPLAY_URL` | | first public origin + `/tv` | The address to open on a new display, when TVs reach Hive somewhere else. See [Displays](docs/DISPLAYS.md). |
+| `HIVE_DISPLAY_TRUSTED_PROXY` | | empty | Optional single proxy IP for display pairing limits. See [Displays](docs/DISPLAYS.md). |
 | `HIVE_DISPLAY_BRIDGE_URL` | | empty | Origin of the optional service that turns TVs on and off. |
 | `HIVE_DESKTOP_SSH_HOST` | | empty | Desktop live view: the VM running the browser-broker desktop daemon. The feature is **off unless host, key and known-hosts are all set** (a partial set logs a warning). |
 | `HIVE_DESKTOP_SSH_USER` | | `hive-desktop` | Remote account whose forced command for this key is `cu-exec --watch`. |
