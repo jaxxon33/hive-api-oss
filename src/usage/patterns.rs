@@ -161,6 +161,11 @@ impl Patterns {
             for m in provider.metrics.iter().filter(|m| m.unit == MetricUnit::Percent) {
                 let key = (provider.id.clone(), m.label.clone());
                 let resets_at = m.resets_at.as_deref().and_then(parse_ms);
+                // A cached metric can persist for several snapshots after its reset.
+                // Keep the last valid baseline until the next live window arrives.
+                if resets_at.is_some_and(|reset| reset <= at) {
+                    continue;
+                }
                 let window_ms = m.window_seconds.map(|s| s * 1000.0);
                 self.windows.entry(key).or_default().add(self.tz, at, m.value, resets_at, window_ms);
             }
@@ -203,7 +208,7 @@ impl Patterns {
         WindowSummary {
             label: m.label.clone(),
             window_seconds: m.window_seconds,
-            used_percent: used.map(|v| round(v, 1)),
+            used_percent: used,
             resets_at: reset.map(iso_ms),
             hours_until_reset: reset.map(|at| round(hours(at - now), 1)),
             projected_used_at_reset: projected.map(|v| round(v.min(100.0), 1)),
@@ -437,6 +442,16 @@ mod tests {
         assert_eq!((not_started.used_percent, not_started.hours_until_reset), (Some(0.0), None));
         let expired = now_window(&patterns, 80.0, Some(T0 - 1), FIVE_H, T0);
         assert_eq!((expired.used_percent, expired.resets_at), (None, None));
+    }
+
+    #[test]
+    fn repeated_expired_metrics_do_not_inflate_resets_or_burn() {
+        let mut shots: Vec<_> = (-1..=2).map(|i| (T0 + i * TEN_MIN, 100.0, Some(T0))).collect();
+        let fresh = T0 + 3 * TEN_MIN;
+        shots.push((fresh, 2.0, Some(T0 + 5 * HOUR_MS)));
+        let w = now_window(&learn(Tz::UTC, shots, FIVE_H), 2.0, None, FIVE_H, fresh);
+        assert_eq!((w.resets_seen, w.times_full), (1, 1));
+        assert_eq!(w.burn_per_hour, Some(3.0));
     }
 
     #[test]

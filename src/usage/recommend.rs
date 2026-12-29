@@ -392,6 +392,18 @@ mod tests {
     }
 
     #[test]
+    fn short_window_threshold_uses_the_feed_precision() {
+        let roster = json!({"pools": {"a": {"provider": "p"}}, "agents": [{"pubkey": key(1), "pool": "a"}]});
+        for (used, expected) in
+            [(90.0, Availability::Ok), (90.04, Availability::NearLimit), (95.0, Availability::Blocked)]
+        {
+            let r = run(roster.clone(), vec![provider("p", "", &[("5h", used, FIVE_H, 0.5)])]);
+            assert_eq!(r.agents[0].status, expected);
+            assert_eq!(r.agents[0].short_window_used, Some(used));
+        }
+    }
+
+    #[test]
     fn the_roster_decides_who_is_ranked_and_who_goes_first() {
         let r = run(
             json!({
