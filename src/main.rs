@@ -70,6 +70,10 @@ async fn main() -> anyhow::Result<()> {
     )
     .await
     .context("could not connect to the relay database")?;
+    relay
+        .verify_schema()
+        .await
+        .context("relay schema check failed before startup: verify the relay version, migrations and reader grants")?;
     let addr: SocketAddr = format!("{}:{}", config.bind_host, config.port).parse().context("invalid bind address")?;
     let media = match &config.media_s3 {
         Some(settings) => Some(hive_api::media::S3Media::new(settings).context("invalid media storage settings")?),
