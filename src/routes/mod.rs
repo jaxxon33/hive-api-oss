@@ -101,14 +101,16 @@ fn open_path(path: &str) -> bool {
     // signature, and an agent's own key would be refused before the handler
     // could check channel access.
     // A Drive stream's ticket is its credential: players cannot sign requests.
-    // The web app's files hold no data, and `/api/relay/` always checks the
-    // owner session itself, before it reads what may be a large upload.
+    // The web app's files hold no data, `/api/relay/` always checks the
+    // owner session itself before reading a large upload, and
+    // `/api/triage/proposals` always checks its own proposal bearer token.
     path == "/api/version"
         || path == "/hive"
         || path.starts_with("/hive/")
         || path.starts_with("/api/relay/")
         || path == "/api/setup/status"
         || path == "/api/titles"
+        || path == "/api/triage/proposals"
         || path.starts_with("/api/auth/")
         || path.starts_with(drive_routes::STREAM_PREFIX)
         || display_routes::open_path(path)

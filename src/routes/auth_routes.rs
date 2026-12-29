@@ -124,7 +124,7 @@ pub async fn get_devices(
     }
     let store = match read_auth_store(&state.config.auth_store_path()).await {
         Ok(store) => store,
-        Err(error) => return fail(400, error),
+        Err(error) => return fail(500, error),
     };
     let code = params.iter().find(|(k, _)| k == "pair").map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
     if let Some(code) = code {
@@ -213,6 +213,10 @@ pub async fn post_devices(
         }
         Some("set-displays") => {
             let id = js_string(body.get("id"));
+            let valid = id.len() == 36 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'));
+            if !valid {
+                return fail(400, "id must be a device id");
+            }
             let Some(allowed) = body.get("displays").and_then(Value::as_bool) else {
                 return fail(400, "displays must be true or false");
             };

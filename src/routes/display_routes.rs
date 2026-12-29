@@ -16,7 +16,7 @@ use crate::displays::{link_item, pages, BeatBody, Item};
 use crate::drive::{file_id, single_range};
 use crate::error::ApiError;
 use crate::hex_id::assert_hex64;
-use crate::media::{content_type_for_ext, parse_media_url, MAX_MEDIA_BYTES};
+use crate::media::{content_type_for_ext, parse_media_url, raster_type, MAX_MEDIA_BYTES};
 use crate::state::AppState;
 
 /// Paths a display uses. Each carries its own credential (token or ticket).
@@ -95,12 +95,23 @@ pub async fn get_media(State(state): State<AppState>, headers: HeaderMap, Path(t
                 return fail(503, "media is not configured");
             };
             match media.get(&key).await {
-                Ok(Some(blob)) if blob.bytes.len() <= MAX_MEDIA_BYTES => Response::builder()
-                    .header(header::CONTENT_TYPE, content_type)
-                    .header(header::CACHE_CONTROL, "private, no-store")
-                    .header("x-content-type-options", "nosniff")
-                    .body(Body::from(blob.bytes))
-                    .unwrap_or_else(|_| fail(500, "could not build the response")),
+                Ok(Some(blob)) if blob.bytes.len() <= MAX_MEDIA_BYTES => {
+                    let stored = blob.content_type.as_str();
+                    let safe_type = if let Some(raster) = raster_type(stored) {
+                        raster
+                    } else if stored.is_empty() || stored == "application/octet-stream" {
+                        content_type.as_str()
+                    } else {
+                        return fail(404, "not an image");
+                    };
+                    Response::builder()
+                        .header(header::CONTENT_TYPE, safe_type)
+                        .header(header::CACHE_CONTROL, "private, no-store")
+                        .header("x-content-type-options", "nosniff")
+                        .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox")
+                        .body(Body::from(blob.bytes))
+                        .unwrap_or_else(|_| fail(500, "could not build the response"))
+                }
                 Ok(Some(_)) => fail(502, "media is too large"),
                 Ok(None) => fail(404, "image not found"),
                 Err(error) => fail(502, error),

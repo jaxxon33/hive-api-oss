@@ -151,6 +151,23 @@ impl PgRelay {
         Ok(out)
     }
 
+    /// Resolve the core relay columns and SELECT grants without fetching messages.
+    /// Use the same role, search path, read-only transaction and timeout as normal reads.
+    pub async fn verify_schema(&self) -> Res<()> {
+        const CHECK: &str = r#"
+SELECT e.community_id, e.id, e.channel_id, e.created_at, e.pubkey, e.kind, e.tags,
+       e.content, e.deleted_at, e.search_tsv, e.d_tag,
+       tm.community_id, tm.event_id, tm.event_created_at, tm.channel_id,
+       tm.root_event_id, tm.parent_event_id,
+       c.community_id, c.id, c.name, c.channel_type, c.visibility, c.created_at,
+       c.archived_at, c.deleted_at, c.participant_hash
+FROM events e, thread_metadata tm, channels c
+WHERE FALSE
+"#;
+        self.read(&[CHECK.to_owned()], false).await?;
+        Ok(())
+    }
+
     /// The underlying pool (the integration tests use it to prove writes fail).
     pub fn pool(&self) -> &PgPool {
         &self.pool

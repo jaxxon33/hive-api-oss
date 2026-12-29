@@ -7,7 +7,7 @@ use axum::response::Response;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::guard::{authorize_media_read, Req};
+use super::guard::{authorize_media_write, Req};
 use super::{fail, json_no_store};
 use crate::auth::gate::WriteAuth;
 use crate::jstime::{iso_ms, now_ms};
@@ -44,7 +44,7 @@ async fn allowed(
     body: &Bytes,
 ) -> Result<Option<String>, Box<Response>> {
     let req = Req { headers, method, uri, body };
-    match authorize_media_read(state, &req).await {
+    match authorize_media_write(state, &req).await {
         WriteAuth::Ok { device, .. } => Ok(device.map(|d| d.id)),
         WriteAuth::Err { status, error } => Err(Box::new(fail(status, error))),
     }
