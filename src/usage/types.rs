@@ -2,7 +2,9 @@
 //! `undefined` fields; numbers print as integers when they are integral, as
 //! JavaScript does (`38`, not `38.0`).
 
-use serde::{Serialize, Serializer};
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize, Serializer};
 
 /// Serialize an `f64` the way `JSON.stringify` prints a JS number.
 pub fn js_number<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
@@ -36,7 +38,7 @@ pub enum UsageProviderStatus {
 }
 
 /// Unit of a metric.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MetricUnit {
     /// US dollars.
@@ -93,6 +95,20 @@ pub struct UsageProvider {
     pub note: String,
     /// Readings.
     pub metrics: Vec<UsageMetric>,
+}
+
+impl UsageProvider {
+    /// Percent metrics that are totals. "Weekly · Chat" is a share of
+    /// "Weekly"; only totals say what is left.
+    pub fn percent_totals(&self) -> Vec<&UsageMetric> {
+        let metrics: Vec<_> = self.metrics.iter().filter(|m| m.unit == MetricUnit::Percent).collect();
+        let labels: HashSet<&str> = metrics.iter().map(|m| m.label.as_str()).collect();
+        metrics
+            .iter()
+            .filter(|m| m.label.rsplit_once(" · ").is_none_or(|(parent, _)| !labels.contains(parent)))
+            .copied()
+            .collect()
+    }
 }
 
 /// The `/api/usage` body.

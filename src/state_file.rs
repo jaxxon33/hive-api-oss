@@ -63,17 +63,20 @@ async fn write_private_file(path: &Path, bytes: &[u8]) -> Res<()> {
 
 async fn create_private_dir(path: &Path) -> Res<()> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.create(&path)
-    })
-    .await
-    .map_err(|error| Error::new(error.to_string()))?
-    .map_err(Error::from)
+    tokio::task::spawn_blocking(move || create_private_dir_now(&path))
+        .await
+        .map_err(|error| Error::new(error.to_string()))?
+        .map_err(Error::from)
+}
+
+/// Create `path` and its parents with mode 0700, blocking.
+pub(crate) fn create_private_dir_now(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
 }

@@ -39,6 +39,7 @@ replaced (sections about it only matter when migrating from it); the
 | `GET`, `POST /api/auth/devices` | Owner lists devices (`?pair=<code>` describes a pending pairing), approves and revokes. |
 | `GET`, `POST`, `PUT`, `DELETE /api/auth/session` | Status, owner NIP-98 sign-in (sets the HttpOnly cookie), "require sign-in" switch, sign-out. |
 | `GET /api/usage` | Optional quota feed (`?fresh=1` skips the 5-minute cache). |
+| `GET /api/history`, `/api/history/summary`, `/api/history/recommend` | Saved quota readings, the usual burn, and agents ranked by quota to spare. See [Picking an agent by quota](docs/AGENT-PICKING.md). |
 | `GET /api/gx10/system` | Host CPU/GPU probe. |
 | `GET /api/version` | `{version, commit}`. |
 | `GET /api/chat/config` | `{ownerPubkey, nip98EventsUrl, relayUrl, mediaHost, ownerAliases, coreAgents}` from configuration. `coreAgents` (`HIVE_CORE_AGENTS`, comma-separated pubkeys) is the "Core team" New Project offers as one pick. |
@@ -216,6 +217,11 @@ Hive serves the readings to its paired clients, with a five-minute cache.
 A failed refresh can show the last successful reading with an explanatory note.
 An unconfigured server returns an empty provider list to older clients.
 
+With a feed set, hive-api also saves the readings every ten minutes to
+`usage-history.jsonl` in the state directory and keeps 90 days (about 30 MB with
+eight providers). `/api/history*` serves them; see
+[Picking an agent by quota](docs/AGENT-PICKING.md).
+
 ## State
 
 `<state base>/<community id>/<owner pubkey>/` holds, in the same formats and with
@@ -228,6 +234,8 @@ the same names as buzz-ui:
   buzz-ui ignores it.
 - `proposal-token.sha256`: sha256 of the beekeeper's bearer token (written by the
   deploy tooling, only read here).
+- `usage-history.jsonl`: quota readings, one JSON line per ten minutes (hive-api
+  only). Lines are appended, and the file is rewritten to drop old ones.
 
 Writes are atomic (temp file + rename, mode 0600 in a 0700 directory) and
 serialized per file in-process. Run only one process against a state directory.

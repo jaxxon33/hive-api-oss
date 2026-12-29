@@ -323,6 +323,11 @@ impl Config {
         self.state_dir().join("triage-auth.json")
     }
 
+    /// `usage-history.jsonl`: quota snapshots.
+    pub fn usage_history_path(&self) -> PathBuf {
+        self.state_dir().join("usage-history.jsonl")
+    }
+
     /// `proposal-token.sha256`: sha256 of the beekeeper's bearer token.
     pub fn proposal_token_hash_path(&self) -> PathBuf {
         self.state_dir().join("proposal-token.sha256")

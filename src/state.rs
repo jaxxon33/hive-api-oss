@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::config::Config;
 use crate::db::{FactsCache, RelayData, TriageRows};
 use crate::media::MediaStore;
+use crate::usage::history::UsageHistory;
 use crate::usage::UsageService;
 
 /// What every handler needs.
@@ -16,6 +17,8 @@ pub struct AppState {
     pub relay: Arc<dyn RelayData>,
     /// Quota feed cache.
     pub usage: Arc<UsageService>,
+    /// Saved quota snapshots.
+    pub history: Arc<UsageHistory>,
     /// Relay media bucket reader, when configured.
     pub media: Option<Arc<dyn MediaStore>>,
     /// Google Drive video, when configured.
@@ -50,6 +53,7 @@ impl AppState {
         let displays = crate::displays::Displays::from_config(&config);
         Self {
             displays: Arc::new(displays),
+            history: Arc::new(UsageHistory::new(config.usage_history_path())),
             config: Arc::new(config),
             relay,
             usage: Arc::new(UsageService::new()),

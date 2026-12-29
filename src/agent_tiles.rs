@@ -6,20 +6,20 @@
 //! `pubkey` and `pool`). The quota rules follow Dispatch's, so a tile, the
 //! quota board and Dispatch agree on what is left and what is blocked.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::hex_id::is_hex64;
 use crate::jstime::parse_ms;
-use crate::usage::types::{js_number_opt, MetricUnit};
+use crate::usage::types::js_number_opt;
 use crate::usage::{UsagePayload, UsageProviderStatus};
 
 /// Windows at least this long have a pace.
 const LONG_WINDOW_S: f64 = 6.0 * 86_400.0;
 /// Windows at most this long block the pool when nearly used.
-const SHORT_WINDOW_S: f64 = 6.0 * 3_600.0;
+pub(crate) const SHORT_WINDOW_S: f64 = 6.0 * 3_600.0;
 const MINIMUM_REMAINING_DAYS: f64 = 0.25;
 const BLOCKED_AT: f64 = 95.0;
 
@@ -139,13 +139,10 @@ fn pool_windows(usage: &UsagePayload, provider: &str, prefix: Option<&str>) -> O
     if entry.status != UsageProviderStatus::Ok {
         return None;
     }
-    let metrics: Vec<_> = entry.metrics.iter().filter(|m| m.unit == MetricUnit::Percent).collect();
-    let labels: HashSet<&str> = metrics.iter().map(|m| m.label.as_str()).collect();
-    let windows: Vec<Window> = metrics
-        .iter()
+    let windows: Vec<Window> = entry
+        .percent_totals()
+        .into_iter()
         .filter(|m| prefix.is_none_or(|p| p.is_empty() || m.label.starts_with(p)))
-        // "Weekly · Chat" is a share of "Weekly"; only totals say what is left.
-        .filter(|m| m.label.rsplit_once(" · ").is_none_or(|(parent, _)| !labels.contains(parent)))
         .map(|m| Window {
             used: m.value,
             seconds: m.window_seconds,
@@ -240,6 +237,7 @@ pub fn uses_from_rows(rows: &[String]) -> BTreeMap<String, u64> {
 mod tests {
     use super::*;
     use crate::jstime::iso_ms;
+    use crate::usage::types::MetricUnit;
     use crate::usage::{UsageMetric, UsageProvider};
     use serde_json::json;
 

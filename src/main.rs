@@ -110,6 +110,7 @@ async fn main() -> anyhow::Result<()> {
     hive_api::routes::auth_routes::refresh_owner_aliases(&state).await.context("could not load owner aliases")?;
     hive_api::titles::TitleService::spawn(state.clone());
     hive_api::push::PushService::spawn(state.clone());
+    hive_api::usage::history::UsageHistory::spawn(state.clone());
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("could not bind {addr}"))?;
     tracing::info!(%addr, "hive-api listening");
