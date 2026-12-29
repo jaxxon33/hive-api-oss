@@ -162,11 +162,28 @@ pub async fn proxy(
     } else {
         request.header(reqwest::header::CONTENT_TYPE, "application/json").body(body)
     };
+    const MAX_REPLY: usize = 2 * 1024 * 1024;
     match request.send().await {
-        Ok(response) => {
+        Ok(mut response) => {
             let status = StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let bytes = response.bytes().await.unwrap_or_default();
-            (status, [(axum::http::header::CONTENT_TYPE, "application/json")], bytes).into_response()
+            let mut bytes = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) if bytes.len() + chunk.len() <= MAX_REPLY => bytes.extend_from_slice(&chunk),
+                    Ok(None) => break,
+                    _ => return fail(502, "the agent host sent an unreadable answer"),
+                }
+            }
+            (
+                status,
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/json"),
+                    (axum::http::header::CACHE_CONTROL, "no-store"),
+                    (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                bytes,
+            )
+                .into_response()
         }
         Err(error) => {
             tracing::warn!(%error, "agentd unreachable");

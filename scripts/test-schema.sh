@@ -23,4 +23,4 @@ for file in $(ls "$migrations"/*.sql | sort); do
 done
 
 export DATABASE_URL="postgres://${PGUSER}:${PGPASSWORD:-}@${host}:${port}/${db}"
-cargo test --test schema -- --nocapture
+cargo test --test schema --test startup_schema -- --nocapture
