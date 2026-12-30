@@ -602,7 +602,8 @@ pub fn annotate_thread(events: &mut [ThreadEvent], owner_pubkey: &str) -> Vec<Th
         event.choices = choices;
     }
 
-    // 2. Group owner-mentioned agent replies into progress cards.
+    // 2. Group owner-mentioned agent replies into progress cards. Any other agent
+    //    reply stays a message unless it asks for an approval.
     let mut agents_seen: HashSet<String> = HashSet::new();
     let mut agents: Vec<String> = Vec::new();
     for event in events.iter() {
@@ -628,6 +629,12 @@ pub fn annotate_thread(events: &mut [ThreadEvent], owner_pubkey: &str) -> Vec<Th
                         cards.push(RawCard { agent: event.label.clone(), reply_indices: closed, state });
                     }
                 }
+            }
+        } else if approval_action(&event.content).is_some() {
+            // An `Approve:` request needs the owner's tap even when another agent,
+            // not the owner, tagged its author, so it gets a card of its own.
+            if let Some(state @ (ProgressState::Review | ProgressState::Question)) = progress_status(&event.content) {
+                cards.push(RawCard { agent: event.label.clone(), reply_indices: vec![idx], state });
             }
         }
     }
