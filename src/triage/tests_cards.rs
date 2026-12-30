@@ -294,3 +294,45 @@ fn parses_routine_proposals_safety_and_receipt() {
     let without_receipt = parse_routine_proposal(&body, req_id, AGENT, &[plain_approved], OWNER).unwrap();
     assert!(!without_receipt.created);
 }
+
+#[test]
+fn shows_an_approval_card_when_another_agent_asked_for_it() {
+    // The owner names Fizz without tagging it; only Sol tags Fizz.
+    let mut events = vec![
+        post("ask", "Owner", "@Sol get Fizz to do it"),
+        post("s1", "Sol", "@Fizz please post the card\nStatus: done"),
+        post("f1", "Fizz", "Ready.\nApprove: Deploy v2\nStatus: review"),
+        post("o1", "Owner", "@Sol where is it?"),
+    ];
+    let items = annotate_thread(&mut events, OWNER);
+    assert_eq!(shape(&items), vec!["ask", "Sol:s1:done", "Fizz:f1:review", "o1"]);
+    let ThreadItem::Card { card } = &items[2] else { panic!("expected a card") };
+    let approval = card.approval.as_ref().expect("approval");
+    assert_eq!(approval.action, "Deploy v2");
+    assert!(!approval.superseded);
+
+    // A newer request, asked for by the owner this time, supersedes it.
+    events.push(post("o2", "Owner", "@Fizz post it again"));
+    events.push(post("f2", "Fizz", "Approve: Deploy v2\nStatus: review"));
+    let superseded: Vec<_> = annotate_thread(&mut events, OWNER)
+        .iter()
+        .filter_map(|item| match item {
+            ThreadItem::Card { card } => {
+                card.approval.as_ref().map(|a| (card.reply_ids.last().unwrap().clone(), a.superseded))
+            }
+            ThreadItem::Message { .. } => None,
+        })
+        .collect();
+    assert_eq!(superseded, vec![("f1".to_string(), true), ("f2".to_string(), false)]);
+}
+
+#[test]
+fn keeps_untagged_agent_replies_without_a_request_as_messages() {
+    let mut events = vec![
+        post("s1", "Sol", "@Fizz check this\nStatus: review"),
+        post("f1", "Fizz", "Looks fine.\nStatus: done"),
+        post("f2", "Fizz", "Approve: Deploy v2\nStatus: done"),
+        post("f3", "Fizz", "Approve: Deploy v2"),
+    ];
+    assert_eq!(shape(&annotate_thread(&mut events, OWNER)), vec!["s1", "f1", "f2", "f3"]);
+}
