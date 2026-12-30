@@ -446,10 +446,15 @@ mod tests {
 
     #[test]
     fn repeated_expired_metrics_do_not_inflate_resets_or_burn() {
-        let mut shots: Vec<_> = (-1..=2).map(|i| (T0 + i * TEN_MIN, 100.0, Some(T0))).collect();
+        let shots = (-1..=2).map(|i| (T0 + i * TEN_MIN, 100.0, Some(T0)));
+        let mut patterns = learn(Tz::UTC, shots, FIVE_H);
+        let cached = now_window(&patterns, 100.0, Some(T0), FIVE_H, T0 + 2 * TEN_MIN);
+        assert_eq!((cached.resets_seen, cached.times_full, cached.burn_per_hour), (0, 0, None));
+
         let fresh = T0 + 3 * TEN_MIN;
-        shots.push((fresh, 2.0, Some(T0 + 5 * HOUR_MS)));
-        let w = now_window(&learn(Tz::UTC, shots, FIVE_H), 2.0, None, FIVE_H, fresh);
+        let reset = Some(T0 + 5 * HOUR_MS);
+        patterns.add(fresh, &shot(fresh, "W", 2.0, reset, FIVE_H));
+        let w = now_window(&patterns, 2.0, reset, FIVE_H, fresh);
         assert_eq!((w.resets_seen, w.times_full), (1, 1));
         assert_eq!(w.burn_per_hour, Some(3.0));
     }
