@@ -15,8 +15,8 @@ use crate::error::Res;
 use crate::hex_id::is_hex64;
 use crate::jstime::iso_ms;
 use crate::triage::cards::{annotate_thread, ParsedChoices, ThreadItem};
-use crate::triage::derive::build_triage;
-use crate::triage::model::{AskKind, EmptyChannel, OpenAsk, ReportKind, ThreadFacts, TriagePayload};
+use crate::triage::derive::{build_triage, derive_status};
+use crate::triage::model::{AskKind, EmptyChannel, OpenAsk, ReportKind, ThreadFacts, TriagePayload, TriageStatus};
 use crate::triage::store::{js_string, ThreadVersion};
 use crate::triage::store_io::read_triage_store;
 use crate::triage::text::{report_kind_of, search_snippet, triage_snippet};
@@ -253,6 +253,52 @@ pub async fn load_triage_cached(
 ) -> Res<TriagePayload> {
     let hit = cache.get_since(since, crate::jstime::now_ms, || relay.triage_rows()).await?;
     assemble_triage(relay, config, now, hit.value, hit.read_at_ms).await
+}
+
+/// A thread's triage status without the rest of the triage payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootStatus {
+    /// Derived status, as `GET /api/triage` reports it.
+    pub status: TriageStatus,
+    /// When the owner last settled the thread. Kept when newer activity has
+    /// reopened it, as in `GET /api/triage`.
+    pub settled_at: Option<String>,
+}
+
+/// Triage status of the wanted threads, given as root id → channel id.
+///
+/// Uses the same relay rows, marks and [`derive_status`] as
+/// [`load_triage_cached`], but settled threads are reported however old they
+/// are. A root is absent when triage does not track it in that channel: the
+/// channel is archived, or the owner cannot read it.
+pub async fn load_root_statuses(
+    relay: &dyn RelayData,
+    config: &Config,
+    now: i64,
+    cache: &FactsCache<TriageRows>,
+    since: i64,
+    wanted: &BTreeMap<String, String>,
+) -> Res<BTreeMap<String, RootStatus>> {
+    if wanted.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let hit = cache.get_since(since, crate::jstime::now_ms, || relay.triage_rows()).await?;
+    let marks = read_triage_store(&config.triage_store_path()).await?.marks;
+    // Labels only name people and channels; the status does not use them.
+    let facts = facts_from_rows(&hit.value.facts, &Labels::new(), &config.owner_pubkey);
+    Ok(facts
+        .iter()
+        // A reply posted in another channel can name this root, which gives the
+        // root a second row there. Only the root's own channel counts.
+        .filter(|fact| wanted.get(&fact.root_id) == Some(&fact.channel_id))
+        .map(|fact| {
+            let settle = marks.settled.get(&fact.root_id);
+            let snooze = marks.snoozed.get(&fact.root_id);
+            let follow_up = marks.follow_ups.get(&fact.root_id);
+            let status = derive_status(fact, settle, snooze, now, follow_up).status;
+            (fact.root_id.clone(), RootStatus { status, settled_at: settle.map(|mark| mark.at.clone()) })
+        })
+        .collect())
 }
 
 /// The relay's view of each requested thread version, for binding and
