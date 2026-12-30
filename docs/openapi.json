@@ -671,6 +671,24 @@
             "description": "Channel the thread belongs to.",
             "type": "string"
           },
+          "settledAt": {
+            "description": "When the owner last settled the thread. Stays set after newer activity\nreopens it, so read `status` to know whether it is settled now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TriageStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Status as `GET /api/triage` derives it, however long ago the thread was\nsettled. Null when triage does not track the thread (archived channel,\nor one the owner cannot read)."
+          },
           "title": {
             "description": "Stored title.",
             "type": "string"
@@ -678,12 +696,14 @@
         },
         "required": [
           "title",
-          "channelId"
+          "channelId",
+          "status",
+          "settledAt"
         ],
         "type": "object"
       },
       "TitlesBody": {
-        "description": "`{\"titles\": {root: {title, channelId}}}`.",
+        "description": "`{\"titles\": {root: {title, channelId, status, settledAt}}}`.",
         "properties": {
           "titles": {
             "additionalProperties": {

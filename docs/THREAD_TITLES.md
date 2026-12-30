@@ -20,10 +20,20 @@ that is not 64 hex characters is `400` `root must be 64 hex characters`.
 No `root` parameter is `200` with an empty map.
 
 ```json
-{"titles": {"<root>": {"title": "Van solar wiring", "channelId": "<uuid>"}}}
+{"titles": {"<root>": {"title": "Van solar wiring", "channelId": "<uuid>", "status": "settled", "settledAt": "2026-10-02T00:11:00.000Z"}}}
 ```
 
 `title` is the string in `titles.json`. `channelId` is the thread's channel.
+
+`status` is `settled`, `needs_you`, `in_flight` or `snoozed`, derived the same
+way as in `GET /api/triage`. A settled thread the owner later posts in, or is
+mentioned in, is no longer `settled`. Unlike `/api/triage`, a thread settled
+more than seven days ago is still reported. `status` is `null` when triage does
+not track the thread: its channel is archived, or the owner cannot read it.
+
+`settledAt` is when the owner last settled the thread, or `null`. It stays set
+after the thread is reopened, so use `status` to tell whether it is settled now.
+
 The response is `no-store`. A root is present only when both are true:
 
 1. `titles.json` has a non-empty title for that root.

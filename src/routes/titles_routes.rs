@@ -1,6 +1,6 @@
 //! `GET /api/titles`: stored thread titles for a NIP-98 caller who can read
-//! the thread's channel. Reads `titles.json`. Does not call the model and
-//! does not publish to the relay.
+//! the thread's channel, with each thread's triage status. Reads `titles.json`
+//! and `triage.json`. Does not call the model and does not publish to the relay.
 
 use std::collections::BTreeMap;
 
@@ -12,11 +12,13 @@ use serde::Serialize;
 
 use super::guard::{authorize_nip98_caller, Req};
 use super::{fail, json_no_store};
-use crate::db::load::load_title_access;
+use crate::db::load::{load_root_statuses, load_title_access, RootStatus};
 use crate::hex_id::assert_hex64;
+use crate::jstime::now_ms;
 use crate::state::AppState;
 use crate::title_access::{visible_titles, VisibleTitle, MAX_ROOTS};
 use crate::titles::{read_saved_titles, titles_path};
+use crate::triage::model::TriageStatus;
 
 /// One title in the response.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -26,9 +28,16 @@ pub(super) struct TitleBody {
     title: String,
     /// Channel the thread belongs to.
     channel_id: String,
+    /// Status as `GET /api/triage` derives it, however long ago the thread was
+    /// settled. Null when triage does not track the thread (archived channel,
+    /// or one the owner cannot read).
+    status: Option<TriageStatus>,
+    /// When the owner last settled the thread. Stays set after newer activity
+    /// reopens it, so read `status` to know whether it is settled now.
+    settled_at: Option<String>,
 }
 
-/// `{"titles": {root: {title, channelId}}}`.
+/// `{"titles": {root: {title, channelId, status, settledAt}}}`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(super) struct TitlesBody {
     /// Roots the caller may see and that have a stored title.
@@ -50,11 +59,17 @@ fn roots_of(params: &[(String, String)]) -> Result<Vec<String>, &'static str> {
     Ok(roots)
 }
 
-fn body_of(titles: BTreeMap<String, VisibleTitle>) -> TitlesBody {
+fn body_of(titles: BTreeMap<String, VisibleTitle>, mut statuses: BTreeMap<String, RootStatus>) -> TitlesBody {
     TitlesBody {
         titles: titles
             .into_iter()
-            .map(|(root, title)| (root, TitleBody { title: title.title, channel_id: title.channel_id }))
+            .map(|(root, title)| {
+                let (status, settled_at) = match statuses.remove(&root) {
+                    Some(found) => (Some(found.status), found.settled_at),
+                    None => (None, None),
+                };
+                (root, TitleBody { title: title.title, channel_id: title.channel_id, status, settled_at })
+            })
             .collect(),
     }
 }
@@ -68,6 +83,8 @@ fn body_of(titles: BTreeMap<String, VisibleTitle>) -> TitlesBody {
 /// member of an open channel. A root that fails that check is omitted, exactly
 /// as a root with no title or no thread is omitted. More than 100 `root`
 /// parameters is a 400.
+///
+/// Status is looked up only for roots that passed that check.
 pub async fn get_titles(
     State(state): State<AppState>,
     Query(params): Query<Vec<(String, String)>>,
@@ -101,5 +118,12 @@ pub async fn get_titles(
         Ok(facts) => facts,
         Err(error) => return fail(500, error),
     };
-    json_no_store(StatusCode::OK, &body_of(visible_titles(&roots, &saved, &facts)))
+    let visible = visible_titles(&roots, &saved, &facts);
+    let wanted = visible.iter().map(|(root, title)| (root.clone(), title.channel_id.clone())).collect();
+    let since = state.changes.data_since();
+    let relay = state.relay.as_ref();
+    match load_root_statuses(relay, &state.config, now_ms(), &state.triage_facts, since, &wanted).await {
+        Ok(statuses) => json_no_store(StatusCode::OK, &body_of(visible, statuses)),
+        Err(error) => fail(500, error),
+    }
 }
