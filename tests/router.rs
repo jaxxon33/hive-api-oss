@@ -1046,6 +1046,62 @@ async fn session_sign_in_cookie_put_and_delete() {
 }
 
 #[tokio::test]
+async fn a_session_in_a_later_cookie_header_can_write() {
+    let h = harness_requiring_auth_with(relay_with_threads);
+    let cookie = sign_in(&h).await;
+    let headers = [CSRF[0], ("cookie", "theme=dark"), ("cookie", cookie.as_str())];
+    let saved = post(&h.app, "/api/triage", &headers, &settle_body()).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(saved.json()["revision"], 1);
+}
+
+#[tokio::test]
+async fn ambiguous_session_cookies_cannot_change_saved_triage() {
+    let h = harness_requiring_auth_with(relay_with_threads);
+    let cookie = sign_in(&h).await;
+    let headers = [CSRF[0], ("cookie", cookie.as_str())];
+    assert_eq!(post(&h.app, "/api/triage", &headers, &settle_body()).await.status, StatusCode::OK);
+    let path = h.state.config.triage_store_path();
+    let saved = std::fs::read(&path).expect("settled triage");
+    let undo = json!({"action": "unsettle", "rootIds": [id(1)]});
+    let combined = format!("{cookie}; {cookie}");
+    for ambiguous in [
+        vec![CSRF[0], headers[1], headers[1]],
+        vec![CSRF[0], ("cookie", combined.as_str())],
+        vec![CSRF[0], ("cookie", "buzz_triage="), headers[1]],
+    ] {
+        let reply = post(&h.app, "/api/triage", &ambiguous, &undo).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(std::fs::read(&path).expect("triage after refusal"), saved);
+    }
+    assert_eq!(post(&h.app, "/api/triage", &headers, &undo).await.status, StatusCode::OK);
+    assert_ne!(std::fs::read(path).expect("updated triage"), saved);
+}
+
+#[tokio::test]
+async fn cross_site_sign_out_leaves_the_owner_signed_in() {
+    let h = harness_requiring_auth();
+    let cookie = sign_in(&h).await;
+    let headers = [CSRF[0], ("cookie", cookie.as_str()), ("host", "hive.test"), ("origin", "https://other.test")];
+    let reply = send(&h.app, request(Method::DELETE, "/api/auth/session", &headers, None)).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    assert!(!reply.headers.contains_key("set-cookie"));
+    assert_eq!(get(&h.app, "/api/auth/devices", &[("cookie", &cookie)]).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn signed_out_cookie_loses_read_and_write_access_even_if_the_browser_keeps_it() {
+    let h = harness_requiring_auth_with(relay_with_threads);
+    let cookie = sign_in(&h).await;
+    let headers = [CSRF[0], ("cookie", cookie.as_str())];
+    let out = send(&h.app, request(Method::DELETE, "/api/auth/session", &headers, None)).await;
+    assert_eq!(out.status, StatusCode::OK);
+    assert_eq!(get(&h.app, "/api/triage", &headers).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(post(&h.app, "/api/triage", &headers, &settle_body()).await.status, StatusCode::UNAUTHORIZED);
+    assert!(!h.state.config.triage_store_path().exists());
+}
+
+#[tokio::test]
 async fn usage_without_a_feed_preserves_the_response_shape() {
     let h = h();
     let reply = get(&h.app, "/api/usage?fresh=1", &[]).await;
