@@ -104,6 +104,7 @@ pub(crate) fn clean_label(raw: &str) -> String {
 pub async fn start_pairing(label: &str, file: &Path, now: i64) -> Res<PairingStart> {
     let label = clean_label(label);
     mutate_auth(file, now, move |mut current| {
+        current.pairings.retain(|_, record| parse_ms(&record.expires_at).is_some_and(|at| at > now));
         if current.pairings.len() >= MAX_PAIRINGS {
             return Err(Error::new("too many pairings in progress; try again in a few minutes"));
         }
