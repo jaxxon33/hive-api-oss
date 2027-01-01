@@ -32,7 +32,7 @@ replaced (sections about it only matter when migrating from it); the
 | `GET /api/triage` | Full payload. `?summary=1` → `{revision, generatedAt, needsYou}`; `?view=compact` drops settled threads and shortens text. Gzip when the client accepts it. |
 | `POST /api/triage` | `settle`, `unsettle`, `snooze`, `wake`, `priority`, `follow_up`, `clear_follow_up`, `seed`, `seed_resurface`, `seed_done`, `dismiss`, `accept` (exactly what buzz-ui's `parseTriageAction` accepts). Same gate as `authorizeOwnerWrite`. `accept` returns `refused: [rootId]` for suggestions that are stale. |
 | `GET /api/triage/thread?root=` | Thread events (newest 200, oldest first) in a channel the owner can read, `ownerPubkey`, `total`, `truncated`. A root in a private channel or DM the owner is not in returns no events. Replies include `replyTo` when the relay resolved their parent. `focus=<event>` includes that event when it is older than the newest page and sets `anchored`. |
-| `GET /api/titles?root=` | Stored titles from `titles.json`. Repeat `root` (at most 100; more is 400). NIP-98 from any signer, not a shared token. `{"titles":{"<root>":{"title","channelId"}}}`. A root the caller cannot read is omitted, the same as a missing root. See [Thread titles](docs/THREAD_TITLES.md). |
+| `GET /api/titles?root=` | Stored titles from `titles.json`. Repeat `root` (at most 100; more is 400). NIP-98 from any signer, not a shared token. `{"titles":{"<root>":{"title","channelId","status","settledAt"}}}`; `status` is the thread's triage status, with no seven-day cutoff for settled threads. A root the caller cannot read is omitted, the same as a missing root. See [Thread titles](docs/THREAD_TITLES.md). |
 | `GET /api/search?q=` | Kind-9 full-text search in channels the owner can read. Optional `root=` limits one thread. Each item has `eventId`, `rootId`, `channelId`, `channelName`, `label`, `createdAt`, `snippet`. Fewer than two characters returns no items. |
 | `POST /api/triage/proposals` | The beekeeper's suggestions. Bearer token only. |
 | `GET`, `POST /api/auth/device` | TV pairing: `start`, `poll`, and token status. |
@@ -51,14 +51,12 @@ replaced (sections about it only matter when migrating from it); the
 | `GET /api/reactions?root=` | `{items:[{eventId,pubkey,emoji,reactionEventId}], truncated}`: active reactions on that thread's kind-9 messages, in channels the owner can read, oldest first, at most 1000. `reactionEventId` (nullable) is the kind-7 event a kind-5 deletion must name to un-react. Same auth as the canvas. |
 | `GET /api/people` | `{members:[{pubkey,role,label,isAgent}]}`: relay members (NIP-43 list) except the owner and archived local agents. `isAgent` marks local agents, so new memberships keep the `bot` role. Owner session or NIP-98 only; paired devices get `403` (their grant covers triage, not the member directory). |
 | `GET /api/dms?participants=<hex>,…` | `{channelId, hidden}`: the DM a kind-41010 for the owner plus those 1–8 pubkeys would open, found the way the relay finds it (`participant_hash` = SHA-256 of the sorted raw keys; undeleted, type `dm`). `channelId` is null when none; `hidden` is true when the owner hid it, and only publishing the 41010 un-hides it, so always publish before opening. `400` for none, more than 8, duplicates, bad hex, or the owner. A replayed open answers `duplicate:` without the id, so look the id up here. Same auth as `/api/people`. |
-
 | `GET /api/desktop` | Agent desktop state: `{enabled, state, holder, epoch, gen, frame_age_ms, status_age_ms, display, persist_ok, uncontained, …}`; `{enabled:false}` when the feature is not configured. Owner session / NIP-98, or a device with the `desktop_view` grant. |
 | `GET /tv`, `/api/displays*` | Show a picture, Drive video or web page on a TV: adding displays by code, sending, state, stop and off. See [Displays](docs/DISPLAYS.md). |
 | `control_origin` on desktop state | Optional `HIVE_DESKTOP_CONTROL_ORIGIN`: HTTPS origin of the trusted worker's private owner-control page. Metadata only; clients sign a launch request directly to the worker. hive-api never proxies private keystrokes/cookies or gains owner daemon authority. |
 | `GET /api/desktop/frame` | `image/jpeg`, or `204` when there is no frame. `Cache-Control: no-store`; identity in `X-Desktop-Epoch`, `-Gen`, `-Display`, `-Captured-At`, `-State`, `-Frame-Age-Ms`. Same read auth. See [Desktop live view](#desktop-live-view). |
 | `POST /api/desktop/stop` | Stop the desktop. Always authenticated: owner session (+ CSRF header) / NIP-98, or a triage device with the `desktop_stop` grant. |
 | `POST /api/desktop/resume` | **Off in production** (`503 resume_unavailable`, nothing is sent; `GET /api/desktop` says `resume_available:false`): the key on buzz is the daemon's `watch` role, which cannot reset. When on: `{epoch, gen}` as the owner last saw them (`epoch` is an opaque string, `gen` a number). Owner only; `409` when stale. |
-
 | `GET /hive/` | The web app, when `HIVE_WEB_DIR` is set. The files are public; its data needs the owner session. |
 | `POST /api/relay/events`, `POST /api/relay/query`, `PUT /api/relay/upload` | For the web app only: passes a request the owner already signed (`x-relay-authorization`) to the configured relay, unchanged. Owner session + CSRF header. hive-api holds no key and signs nothing. |
 
@@ -120,6 +118,15 @@ so an existing env file keeps working. `.env.example` has placeholders.
 | `HIVE_DESKTOP_KNOWN_HOSTS` | | empty | Absolute path of a `known_hosts` file pinning the VM's host key (`StrictHostKeyChecking=yes`). |
 | `HIVE_REQUIRE_AUTH` | | off | `1`: every route needs the owner or a paired device, reads included. `report`: nobody is refused, but each program `1` would refuse is logged once. Any other word stops the server. Leaving it off means anyone who can reach the port can read every thread. |
 | `HIVE_WEB_DIR` | | empty | Folder with the built web app (hive-linux-oss, `npm run build:web`), served at `/hive/`. |
+| `HIVE_OWNER_ALIASES` | | empty | Comma-separated extra pubkeys (64 hex) that also count as the owner. |
+| `HIVE_CORE_AGENTS` | | empty | Comma-separated agent pubkeys offered as the "Core team" in New Project. |
+| `HIVE_JOBS_FILE` | | empty | Scheduled agent jobs. See [docs/JOBS.md](docs/JOBS.md). |
+| `HIVE_MEDIA_S3_ENDPOINT`, `_BUCKET`, `_REGION`, `_ACCESS_KEY`, `_SECRET_KEY` | | empty | The relay's media bucket, for [thread media](#thread-media-new-in-hive-api). |
+| `HIVE_DRIVE_SERVICE_ACCOUNT_FILE` | | empty | Google service-account JSON, for [Drive videos](#google-drive-video-new-in-hive-api). |
+| `HIVE_APNS_KEY_FILE`, `HIVE_APNS_KEY_ID`, `HIVE_APNS_TEAM_ID` | | empty | Apple push notifications: the `.p8` key file, its key ID and your team ID. Off unless all three are set. |
+| `HIVE_APNS_TOPIC` | | `au.net.x.hive2pad` | Bundle ID the Apple pushes are for. Change it if you build the app under your own ID. |
+| `HIVE_FCM_SERVICE_ACCOUNT_FILE` | | empty | Firebase service-account JSON, for Android push notifications. |
+| `HIVE_AGENTD_URL`, `HIVE_AGENTD_TOKEN_FILE` | | empty | hive-server's agent service and its token file. hive-server sets these; hosted agents are off unless both are set. |
 | `HOME` | | | Used for the defaults above and for provider credential files. |
 | `RUST_LOG` | | `info` | Log filter. |
 | `HIVE_API_COMMIT` | | build time only | Stamp the commit into the binary: `HIVE_API_COMMIT=$(git rev-parse HEAD) cargo build --release`. Else `/api/version` reads a `.deployed_commit` file next to the binary. |
@@ -359,6 +366,9 @@ API keys and private keys are never returned.
 
 ## Running
 
+You need Rust 1.88 or newer (CI uses 1.98.0) and a Postgres database that already
+has the relay's tables. hive-api never creates them.
+
 ```sh
 cargo build --release
 cp .env.example hive-api.env      # edit; keep it private
@@ -392,12 +402,15 @@ TLS-terminating proxy in front and list its public origin in
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo test --manifest-path hive-titles/Cargo.toml   # the helper agents use to read titles
 cargo build --release
 ```
 
-`cargo test` runs the unit, router and golden tests. `tests/schema.rs` is gated
+These need no database. `cargo test` runs the unit, router and golden tests. `tests/schema.rs` is gated
 on `DATABASE_URL` and passes trivially without it. To run it against a relay
-release:
+release (the script also needs the Postgres client tools `psql`, `createdb` and
+`dropdb`, and a role that can create databases; the migrations are in
+[block/buzz](https://github.com/block/buzz) under `migrations/`):
 
 ```sh
 PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=... \

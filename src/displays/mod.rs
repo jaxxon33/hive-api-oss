@@ -30,8 +30,10 @@ use crate::state_file::write_json_atomic;
 
 /// How long a code on a TV can be used.
 const CODE_MS: i64 = 10 * 60_000;
-/// Codes waiting at once; the oldest goes first.
-const MAX_PENDING: usize = 20;
+/// Codes waiting at once; expired codes are pruned first and per-client limits stop eviction floods.
+const MAX_PENDING: usize = 64;
+/// Maximum simultaneous pending TV codes allowed from a single client key.
+const MAX_PENDING_PER_CLIENT: usize = 2;
 const MAX_DISPLAYS: usize = 20;
 /// How long an item stays available to the display it was sent to.
 const TICKET_MS: i64 = 12 * 60 * 60_000;
@@ -172,6 +174,7 @@ struct File {
 struct Pending {
     code: String,
     expires: i64,
+    client_key: Option<String>,
 }
 
 #[derive(Clone)]
@@ -352,18 +355,49 @@ impl Displays {
     /// A new display asks for a code. Returns its token; it is worth nothing
     /// until the owner types the code.
     pub fn start(&self) -> (String, String) {
+        self.start_inner(None).expect("unscoped display start always allocates a slot")
+    }
+
+    /// Scoped display start enforcing a per-client pending cap so one caller
+    /// cannot flood `MAX_PENDING` and evict legitimate TV pairing codes off-screen.
+    pub fn try_start_for_client(&self, client_key: &str) -> Result<(String, String), ApiError> {
+        let trimmed = client_key.trim();
+        let scope = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        self.start_inner(scope)
+    }
+
+    fn start_inner(&self, client_key: Option<String>) -> Result<(String, String), ApiError> {
         let now = now_ms();
         let mut live = self.live();
         live.pending.retain(|_, p| p.expires > now);
+
+        if let Some(ref key) = client_key {
+            let active_for_client =
+                live.pending.values().filter(|p| p.client_key.as_deref() == Some(key.as_str())).count();
+            if active_for_client >= MAX_PENDING_PER_CLIENT {
+                return Err(ApiError::new(429, "too many pending display codes from this client; try again shortly"));
+            }
+        }
+
         if live.pending.len() >= MAX_PENDING {
+            if client_key.is_some() {
+                return Err(ApiError::new(429, "too many display pairing codes pending; try again shortly"));
+            }
             if let Some(oldest) = live.pending.iter().min_by_key(|(_, p)| p.expires).map(|(k, _)| k.clone()) {
                 live.pending.remove(&oldest);
             }
         }
+
         let token = hex::encode(random_bytes::<32>());
-        let code = new_user_code();
-        live.pending.insert(sha256_hex(&token), Pending { code: code.clone(), expires: now + CODE_MS });
-        (token, code)
+        let mut code = new_user_code();
+        for _ in 0..8 {
+            if !live.pending.values().any(|p| p.code == code) {
+                break;
+            }
+            code = new_user_code();
+        }
+        live.pending.insert(sha256_hex(&token), Pending { code: code.clone(), expires: now + CODE_MS, client_key });
+        Ok((token, code))
     }
 
     /// A display calls in. `None`: the token is unknown (removed, or its code
@@ -767,5 +801,45 @@ fn detail(state: DisplayState, showing: Option<&Showing>, power: bool, problem: 
     match problem {
         Some(problem) => format!("{text}. {problem}"),
         None => text,
+    }
+}
+
+#[cfg(test)]
+mod anti_starvation_tests {
+    use super::*;
+
+    #[test]
+    fn scoped_start_caps_per_client_without_evicting_other_displays() {
+        let tmp = std::env::temp_dir().join(format!("hive-displays-test-{}.json", Uuid::new_v4()));
+        let displays = Displays::new(tmp, "https://hive.example".to_string(), None);
+
+        let (_legit_tok, legit_code) = displays.try_start_for_client("198.51.100.10").unwrap();
+        let (_t1, _c1) = displays.try_start_for_client("203.0.113.5").unwrap();
+        let (_t2, _c2) = displays.try_start_for_client("203.0.113.5").unwrap();
+
+        let err = displays.try_start_for_client("203.0.113.5").unwrap_err();
+        assert_eq!(err.status, 429);
+
+        // Legitimate client's pending code remains intact and un-evicted.
+        let live = displays.live();
+        assert!(live.pending.values().any(|p| p.code == legit_code));
+    }
+
+    #[test]
+    fn scoped_start_rejects_with_429_at_global_cap_instead_of_evicting_existing_codes() {
+        let tmp = std::env::temp_dir().join(format!("hive-displays-cap-{}.json", Uuid::new_v4()));
+        let displays = Displays::new(tmp, "https://hive.example".to_string(), None);
+
+        let (_first_tok, first_code) = displays.try_start_for_client("client-0").unwrap();
+        for i in 1..MAX_PENDING {
+            displays.try_start_for_client(&format!("client-{i}")).unwrap();
+        }
+
+        let err = displays.try_start_for_client("client-overflow").unwrap_err();
+        assert_eq!(err.status, 429);
+
+        let live = displays.live();
+        assert_eq!(live.pending.len(), MAX_PENDING);
+        assert!(live.pending.values().any(|p| p.code == first_code));
     }
 }

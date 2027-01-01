@@ -11,6 +11,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -79,14 +80,32 @@ def run(folder):
     if not enabled:
         return 0
     now = dt.datetime.now(dt.timezone.utc)
+    timeout = definition.get("timeout", max(300, definition["interval"] * 2))
+    if type(timeout) is not int or timeout <= 0:
+        raise ValueError("timeout must be a positive number of seconds")
     status = dict(result="running", lastRunAt=now.isoformat(), nextRunAt=None,
                   nextEligibleAt=(now + dt.timedelta(seconds=definition["interval"])).isoformat())
     write(folder / "status.json", status)
-    result = subprocess.run(definition["args"])
-    status["result"] = "ok" if result.returncode == 0 else "failed"
+    try:
+        # A job is a shell script. A timeout must also stop its foreground children.
+        with subprocess.Popen(definition["args"], start_new_session=True) as child:
+            try:
+                rc = child.wait(timeout=timeout)
+                status["result"] = "ok" if rc == 0 else "failed"
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                child.wait()
+                status["result"] = "timeout"
+                rc = 124
+    except OSError:
+        status["result"] = "failed"
+        rc = 127
     # launchd's actual next firing is not exposed: don't claim a precise time.
     write(folder / "status.json", status)
-    return result.returncode
+    return rc
 
 
 if __name__ == "__main__":

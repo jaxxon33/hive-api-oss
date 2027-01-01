@@ -78,18 +78,27 @@ pub async fn set_require_session(value: bool, file: &Path, now: i64) -> Res<()> 
     .await
 }
 
-/// The session token from the `Cookie` header, if well-formed.
+/// The session token from all `Cookie` headers, if present once and well-formed.
+/// Iterates every `Cookie` header field (for HTTP/2 split cookies) and rejects
+/// ambiguous duplicate session cookies.
 pub fn read_cookie(headers: &HeaderMap) -> Option<String> {
-    let header = headers.get(axum::http::header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    for part in header.split(';') {
-        let part = part.trim();
-        let (key, value) = part.split_once('=').unwrap_or((part, ""));
-        if key == SESSION_COOKIE {
-            let ok = value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-            return ok.then(|| value.to_string());
+    let mut found: Option<&str> = None;
+    for raw in headers.get_all(axum::http::header::COOKIE) {
+        let Ok(header) = raw.to_str() else { continue };
+        for part in header.split(';') {
+            let part = part.trim();
+            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            if key == SESSION_COOKIE {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(value);
+            }
         }
     }
-    None
+    let value = found?;
+    let ok = value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    ok.then(|| value.to_string())
 }
 
 /// `Set-Cookie` value for a fresh session.
@@ -111,7 +120,7 @@ pub fn session_valid(store: &AuthStore, token: Option<&str>, now: i64) -> bool {
 
 /// CSRF guard for cookie-authenticated writes: the custom header forces a
 /// CORS preflight (which this service never grants) and a present Origin must
-/// match the host the request came in on.
+/// be an HTTP(S) origin whose authority matches the host the request came in on.
 pub fn same_origin_write(headers: &HeaderMap) -> bool {
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     if header(CSRF_HEADER) != Some("1") {
@@ -120,9 +129,70 @@ pub fn same_origin_write(headers: &HeaderMap) -> bool {
     let Some(origin) = header("origin") else {
         return true;
     };
-    let host = header("x-forwarded-host").or_else(|| header("host")).unwrap_or("");
-    match origin.split_once("://") {
-        Some((_, rest)) => rest.split('/').next().unwrap_or("") == host,
-        None => false,
+    let host = header("x-forwarded-host")
+        .and_then(|raw| raw.split(',').next())
+        .or_else(|| header("host"))
+        .map(str::trim)
+        .unwrap_or("");
+    if host.is_empty() {
+        return false;
+    }
+    let Some((scheme, authority)) = origin.trim().split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return false;
+    }
+    if authority.is_empty()
+        || authority.contains(['/', '?', '#', '@'])
+        || authority.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return false;
+    }
+    authority.eq_ignore_ascii_case(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderName, HeaderValue};
+
+    fn hdrs(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        for (k, v) in pairs {
+            map.append(HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn read_cookie_supports_multiple_cookie_headers_and_rejects_duplicates() {
+        let token = "ab".repeat(32);
+        let other = "cd".repeat(32);
+        let split = hdrs(&[("cookie", "a=1"), ("cookie", &format!("buzz_triage={token}; b=2"))]);
+        assert_eq!(read_cookie(&split), Some(token.clone()));
+
+        let dup_same = hdrs(&[("cookie", &format!("buzz_triage={other}; buzz_triage={token}"))]);
+        assert_eq!(read_cookie(&dup_same), None);
+
+        let dup_headers =
+            hdrs(&[("cookie", &format!("buzz_triage={other}")), ("cookie", &format!("buzz_triage={token}"))]);
+        assert_eq!(read_cookie(&dup_headers), None);
+    }
+
+    #[test]
+    fn same_origin_write_rejects_empty_host_bad_scheme_and_origin_extras() {
+        assert!(!same_origin_write(&hdrs(&[("x-buzz-triage", "1"), ("origin", "https://")])));
+        assert!(!same_origin_write(&hdrs(&[("x-buzz-triage", "1"), ("host", ""), ("origin", "https://")])));
+        assert!(!same_origin_write(&hdrs(&[("x-buzz-triage", "1"), ("host", "a:1"), ("origin", "evil://a:1")])));
+        assert!(!same_origin_write(&hdrs(&[("x-buzz-triage", "1"), ("host", "a:1"), ("origin", "null")])));
+        assert!(!same_origin_write(&hdrs(&[("x-buzz-triage", "1"), ("host", "a:1"), ("origin", "https://a:1/extra")])));
+        assert!(!same_origin_write(&hdrs(&[("x-buzz-triage", "1"), ("host", "a:1"), ("origin", "https://user@a:1")])));
+        assert!(same_origin_write(&hdrs(&[
+            ("x-buzz-triage", "1"),
+            ("host", "127.0.0.1:3101"),
+            ("x-forwarded-host", "Buzz.Example:3100, internal:80"),
+            ("origin", "https://buzz.example:3100"),
+        ])));
     }
 }
