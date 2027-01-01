@@ -7,6 +7,7 @@ mod desktop_routes;
 mod display_routes;
 mod drive_routes;
 pub mod guard;
+mod history_routes;
 pub mod hosted_routes;
 mod jobs_routes;
 mod media_routes;
@@ -67,6 +68,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/routines", get(jobs_routes::get_routines))
         .route("/api/routines/{id}", get(jobs_routes::get_routine_lookup))
         .route("/api/usage", get(misc::get_usage))
+        .route("/api/history", get(history_routes::get_history))
+        .route("/api/history/summary", get(history_routes::get_summary))
+        .route("/api/history/recommend", get(history_routes::get_recommend))
         .route("/api/gx10/system", get(misc::get_gx10))
         .route("/api/version", get(misc::get_version))
         .route("/api/setup/status", get(misc::get_setup_status))
