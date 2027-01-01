@@ -355,8 +355,7 @@ impl Displays {
     /// A new display asks for a code. Returns its token; it is worth nothing
     /// until the owner types the code.
     pub fn start(&self) -> (String, String) {
-        self.start_inner(None)
-            .expect("unscoped display start always allocates a slot")
+        self.start_inner(None).expect("unscoped display start always allocates a slot")
     }
 
     /// Scoped display start enforcing a per-client pending cap so one caller
@@ -373,25 +372,16 @@ impl Displays {
         live.pending.retain(|_, p| p.expires > now);
 
         if let Some(ref key) = client_key {
-            let active_for_client = live
-                .pending
-                .values()
-                .filter(|p| p.client_key.as_deref() == Some(key.as_str()))
-                .count();
+            let active_for_client =
+                live.pending.values().filter(|p| p.client_key.as_deref() == Some(key.as_str())).count();
             if active_for_client >= MAX_PENDING_PER_CLIENT {
-                return Err(ApiError::new(
-                    429,
-                    "too many pending display codes from this client; try again shortly",
-                ));
+                return Err(ApiError::new(429, "too many pending display codes from this client; try again shortly"));
             }
         }
 
         if live.pending.len() >= MAX_PENDING {
             if client_key.is_some() {
-                return Err(ApiError::new(
-                    429,
-                    "too many display pairing codes pending; try again shortly",
-                ));
+                return Err(ApiError::new(429, "too many display pairing codes pending; try again shortly"));
             }
             if let Some(oldest) = live.pending.iter().min_by_key(|(_, p)| p.expires).map(|(k, _)| k.clone()) {
                 live.pending.remove(&oldest);
@@ -406,14 +396,7 @@ impl Displays {
             }
             code = new_user_code();
         }
-        live.pending.insert(
-            sha256_hex(&token),
-            Pending {
-                code: code.clone(),
-                expires: now + CODE_MS,
-                client_key,
-            },
-        );
+        live.pending.insert(sha256_hex(&token), Pending { code: code.clone(), expires: now + CODE_MS, client_key });
         Ok((token, code))
     }
 
