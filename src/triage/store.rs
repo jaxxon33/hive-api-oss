@@ -16,9 +16,13 @@ use crate::hex_id::{assert_hex64, assert_uuid};
 use crate::jstime::{iso_ms, parse_ms};
 
 const MAX_ENTRIES: usize = 20_000;
+/// Automatic retention ceiling for `settled` marks so `triage.json` never hits `MAX_ENTRIES`.
+const SETTLED_PRUNE_KEEP: usize = 15_000;
 const MAX_BATCH: usize = 2_000;
 const MAX_SEEDS: usize = 500;
 const MAX_PROPOSALS: usize = 5_000;
+/// Automatic retention ceiling for `proposals` so incoming batches never hard-brick the store.
+const PROPOSAL_PRUNE_KEEP: usize = 4_000;
 /// Proposals per request from the beekeeper.
 pub const MAX_PROPOSAL_BATCH: usize = 50;
 const MAX_REASON_CHARS: usize = 600;
@@ -686,7 +690,7 @@ fn apply_in_zone(current: &TriageStore, action: &TriageAction, now: i64, tz: Tz)
         TriageAction::Propose(items) => {
             for item in items {
                 if !next.proposals.contains_key(&item.root_id) && next.proposals.len() >= MAX_PROPOSALS {
-                    return Err(Error::new(format!("at most {MAX_PROPOSALS} proposals")));
+                    prune_oldest_by_iso(&mut next.proposals, PROPOSAL_PRUNE_KEEP, |m| &m.at);
                 }
                 next.proposals.insert(item.root_id.clone(), item.mark.clone());
                 changed = true;
@@ -717,5 +721,54 @@ fn apply_in_zone(current: &TriageStore, action: &TriageAction, now: i64, tz: Tz)
             }
         }
     }
+    prune_triage_marks(&mut next);
     Ok(TriageStore { revision: current.revision + 1, marks: next })
+}
+
+fn prune_oldest_by_iso<T, F>(map: &mut BTreeMap<String, T>, keep: usize, ts: F)
+where
+    F: Fn(&T) -> &str,
+{
+    if map.len() <= keep {
+        return;
+    }
+    let overflow = map.len() - keep;
+    let mut ordered: Vec<(i64, String)> =
+        map.iter().map(|(k, v)| (parse_ms(ts(v)).unwrap_or(i64::MIN), k.clone())).collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    for (_, key) in ordered.into_iter().take(overflow) {
+        map.remove(&key);
+    }
+}
+
+fn prune_triage_marks(marks: &mut TriageMarks) {
+    prune_oldest_by_iso(&mut marks.settled, SETTLED_PRUNE_KEEP, |m| &m.at);
+    prune_oldest_by_iso(&mut marks.proposals, PROPOSAL_PRUNE_KEEP, |m| &m.at);
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    #[test]
+    fn prune_oldest_by_iso_drops_oldest_marks_and_preserves_newest() {
+        let mut map = BTreeMap::new();
+        for i in 0..5_i64 {
+            map.insert(
+                format!("{i:064x}"),
+                SettleMark {
+                    up_to: format!("{i:064x}"),
+                    up_to_at: iso_ms(1_000 + i * 1_000),
+                    at: iso_ms(10_000 + i * 1_000),
+                },
+            );
+        }
+        prune_oldest_by_iso(&mut map, 3, |m| &m.at);
+        assert_eq!(map.len(), 3);
+        assert!(!map.contains_key(&format!("{:064x}", 0)));
+        assert!(!map.contains_key(&format!("{:064x}", 1)));
+        assert!(map.contains_key(&format!("{:064x}", 2)));
+        assert!(map.contains_key(&format!("{:064x}", 3)));
+        assert!(map.contains_key(&format!("{:064x}", 4)));
+    }
 }
