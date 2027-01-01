@@ -55,7 +55,7 @@ pub enum Availability {
     Free,
     /// Over 90% of a short (5-hour) window.
     NearLimit,
-    /// No usable reading.
+    /// No current reading: none at all, or only one from before a failed refresh.
     Unknown,
     /// Out of quota until `resetsAt`.
     Blocked,
@@ -204,11 +204,13 @@ fn assess(
     let has_long = windows.iter().any(|w| !is_short(w));
     let binding = least(!has_long);
     let short_used = short.and_then(|w| w.used_percent);
+    let stale = provider.is_some_and(|p| p.status == ReadingStatus::Stale);
     let status = if quota.free {
         Availability::Free
     } else if quota.blocked {
         Availability::Blocked
-    } else if quota.left.is_none() {
+    } else if quota.left.is_none() || stale {
+        // An old reading can prove a pool was used up until its reset, not that it still has room.
         Availability::Unknown
     } else if short_used.is_some_and(|used| used > NEAR_LIMIT) {
         Availability::NearLimit
@@ -235,7 +237,7 @@ fn assess(
         resets_at,
         short_window_used: short_used,
         small_pool: quota.small,
-        stale: provider.is_some_and(|p| p.status == ReadingStatus::Stale),
+        stale,
         fit: agent.fit,
         reason: String::new(),
     };
@@ -283,7 +285,7 @@ fn reason(r: &Recommendation, title: &str, left: Option<f64>, short_reset: Optio
         text.push_str("; very small pool");
     }
     if r.stale {
-        text.push_str("; from an older reading");
+        text.push_str("; the last refresh failed, so this is an older reading");
     }
     text.push('.');
     text
@@ -422,18 +424,47 @@ mod tests {
                 ]
             }),
             // Another pool of the same provider is full; it must not count here.
-            vec![provider(
-                "p",
-                "n (Showing the last successful reading; x)",
-                &[("A · Weekly", 10.0, WEEK, 84.0), ("B · 5h", 100.0, FIVE_H, 1.0)],
-            )],
+            vec![provider("p", "", &[("A · Weekly", 10.0, WEEK, 84.0), ("B · 5h", 100.0, FIVE_H, 1.0)])],
         );
         assert_eq!(r.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
         assert_eq!(r.agents[0].fit, Some(BTreeMap::from([("planning".to_string(), json!(1))])));
-        assert!(r.agents[0].stale && r.agents[0].reason.ends_with("; from an older reading."));
         assert_eq!(r.not_ranked.len(), 1);
         assert_eq!(r.not_ranked[0].name, "Off");
         assert!(!serde_json::to_string(&r).expect("json").contains("private"));
+    }
+
+    #[test]
+    fn an_old_reading_never_recommends_an_agent() {
+        const STALE: &str = "n (Showing the last successful reading; the latest refresh failed.)";
+        let agent = |n: usize, pool: &str| json!({"pubkey": key(n), "name": pool, "pool": pool});
+        let r = run(
+            json!({
+                "pools": {
+                    "old": {"title": "Old", "provider": "old"},
+                    "spent": {"title": "Spent", "provider": "spent"},
+                    "fresh": {"title": "Fresh", "provider": "fresh"}
+                },
+                "agents": [agent(1, "old"), agent(2, "spent"), agent(3, "fresh")]
+            }),
+            vec![
+                provider("old", STALE, &[("5h", 92.0, FIVE_H, 1.0), ("Weekly", 5.0, WEEK, 84.0)]),
+                provider("spent", STALE, &[("5h", 100.0, FIVE_H, 1.0), ("Weekly", 5.0, WEEK, 84.0)]),
+                provider("fresh", "", &[("Weekly", 60.0, WEEK, 84.0)]),
+            ],
+        );
+        let order: Vec<_> = r.agents.iter().map(|a| (a.name.as_str(), a.status, a.usable_headroom, a.stale)).collect();
+        assert_eq!(
+            order,
+            [
+                ("fresh", Availability::Ok, Some(0.0), false),
+                ("old", Availability::Unknown, None, true),
+                ("spent", Availability::Blocked, None, true),
+            ]
+        );
+        assert_eq!(
+            r.agents[1].reason,
+            "Old: no current quota reading; the last refresh failed, so this is an older reading."
+        );
     }
 
     #[test]

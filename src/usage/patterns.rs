@@ -15,8 +15,8 @@ use crate::jstime::{iso_ms, parse_ms};
 const HOUR_MS: i64 = 3_600_000;
 /// Readings further apart than this say nothing about which hour the use was in.
 const MAX_GAP_MS: i64 = 45 * 60_000;
-/// A window that reached this was full; readings are rounded and ten minutes apart.
-const FULL: f64 = 99.5;
+/// A window that reached this was full.
+const FULL: f64 = 100.0;
 /// Watched time needed before the usual burn beats the current window's pace.
 const ENOUGH_MS: i64 = 24 * HOUR_MS;
 /// Share of a window that must pass before its own pace says anything.
@@ -475,6 +475,16 @@ mod tests {
         assert_eq!((w.times_full, w.full_share), (1, Some(0.33)));
         // 200% burned over 15 hours: a reset is not negative use.
         assert_eq!(w.burn_per_hour, Some(13.33));
+    }
+
+    #[test]
+    fn only_a_reading_of_100_counts_as_full() {
+        let full = |peak: f64| {
+            let shots = vec![(T0 - TEN_MIN, peak, Some(T0)), (T0 + 1, 0.0, None)];
+            let w = now_window(&learn(Tz::UTC, shots, FIVE_H), 0.0, None, FIVE_H, T0 + 1);
+            (w.resets_seen, w.times_full)
+        };
+        assert_eq!((full(99.5), full(99.99), full(100.0)), ((1, 0), (1, 0), (1, 1)));
     }
 
     #[test]

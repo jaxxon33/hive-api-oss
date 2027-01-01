@@ -21,7 +21,7 @@ curl -s https://hive.example.invalid/api/history/recommend
 | `ok` | Has quota. |
 | `free` | A local model. Nobody checked that it is running. |
 | `near-limit` | Over 90% of its 5-hour window. Small jobs only, or wait for the reset. |
-| `unknown` | No usable reading. Look at `/api/usage` before relying on it. |
+| `unknown` | No current reading, or the last refresh failed (`stale`). Do not count on it having room. |
 | `blocked` | Out of quota until `resetsAt`: a short window at 95% or more, or a long one at 100%. Do not pick it. |
 
 `usableHeadroom` is the percent of the weekly or monthly quota that would go
@@ -36,7 +36,7 @@ little to spare or a very small pool, `near-limit`, `unknown`, `blocked`.
 - **`hoursUntilReset` matters.** 60% to spare with 5 hours left can rarely all
   be used, because the 5-hour window caps it.
 - `projectionBasis: "pace"` means less than a day of history, so the number is a
-  rough guess from this window alone. `stale` means the last refresh failed.
+  rough guess from this window alone.
 - `notRanked` lists agents the roster gives no work. Do not pick them.
 
 Dispatch, if you run it, ranks by how soon spare quota expires and by fit, so
