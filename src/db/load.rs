@@ -849,8 +849,8 @@ mod tests {
         let owner = ("a".repeat(64), "Owner".to_string());
         let luna = ("b".repeat(64), "Luna".to_string());
         assert_eq!(dm_label(&[owner.clone(), luna.clone()], &"A".repeat(64), "12345678"), "Luna");
-        let fizz = ("c".repeat(64), "Fizz".to_string());
-        assert_eq!(dm_label(&[owner.clone(), luna.clone(), fizz], &owner.0, "12345678"), "Luna, Fizz");
+        let agent_a = ("c".repeat(64), "AgentA".to_string());
+        assert_eq!(dm_label(&[owner.clone(), luna.clone(), agent_a], &owner.0, "12345678"), "Luna, AgentA");
         let blank = ("b".repeat(64), " ".to_string());
         assert_eq!(dm_label(&[owner.clone(), blank], &owner.0, "12345678"), "bbbbbbbbbbbb");
         assert_eq!(dm_label(std::slice::from_ref(&owner), &owner.0, "12345678-0000"), "DM 12345678");

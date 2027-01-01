@@ -261,7 +261,7 @@ async fn seed_and_observe(url: &str) -> (Seed, Observed) {
 
     // Profiles: the latest kind 0 wins; a deleted newer one is ignored.
     seed.event(None, &hid(0xf0, 1), AGENT, "2026-09-01T00:00:00Z", 0, json!([]), r#"{"name":"old-name"}"#, false).await;
-    seed.event(None, &hid(0xf0, 2), AGENT, "2026-09-02T00:00:00Z", 0, json!([]), r#"{"display_name":"Fizz"}"#, false)
+    seed.event(None, &hid(0xf0, 2), AGENT, "2026-09-02T00:00:00Z", 0, json!([]), r#"{"display_name":"AgentA"}"#, false)
         .await;
     seed.event(None, &hid(0xf0, 3), AGENT, "2026-09-03T00:00:00Z", 0, json!([]), r#"{"display_name":"Deleted"}"#, true)
         .await;
@@ -472,10 +472,10 @@ async fn relay_queries_run_against_the_migrated_schema() {
 
     // -- parsed facts and the payload ---------------------------------------------------
     let mut labels = std::collections::BTreeMap::new();
-    labels.insert(AGENT.to_string(), "Fizz".to_string());
+    labels.insert(AGENT.to_string(), "AgentA".to_string());
     let typed = facts_from_rows(&o.facts, &labels, OWNER);
     let typed_dm = typed.iter().find(|f| f.root_id == roots.dm).expect("dm facts");
-    assert_eq!(typed_dm.channel_name, "Fizz", "DMs are named after the other participants");
+    assert_eq!(typed_dm.channel_name, "AgentA", "DMs are named after the other participants");
     let typed_t1 = typed.iter().find(|f| f.root_id == roots.t1).expect("t1 facts");
     assert_eq!(typed_t1.open_ask.as_ref().map(|a| a.id.clone()), Some(hid(0x01, 2)));
     assert_eq!(typed_t1.assignees, vec![AGENT.to_string()]);
@@ -525,7 +525,7 @@ async fn relay_queries_run_against_the_migrated_schema() {
     );
     assert_eq!(channels.iter().filter(|c| c["channelId"] == json!(alpha)).count(), 1);
     let dm_channel = channel(&ids.dm_threads).expect("dm listed");
-    assert_eq!(dm_channel["channelName"], json!("Fizz"));
+    assert_eq!(dm_channel["channelName"], json!("AgentA"));
     assert_eq!(dm_channel["channelType"], json!("dm"));
     assert_eq!(o.payload["threads"].as_array().map(Vec::len), Some(6));
 
@@ -556,7 +556,7 @@ async fn relay_queries_run_against_the_migrated_schema() {
     assert_eq!(t1_events[0]["total"], json!(3));
     assert_eq!(o.thread_read["total"], json!(3));
     assert_eq!(o.thread_read["truncated"], json!(false));
-    assert_eq!(o.thread_read["events"][1]["label"], json!("Fizz"));
+    assert_eq!(o.thread_read["events"][1]["label"], json!("AgentA"));
     let t4_events = parse_rows(&o.t4_events);
     assert_eq!(t4_events[0]["clipped"], json!(true));
     assert_eq!(t4_events[0]["content"].as_str().map(str::len), Some(12_000));
@@ -573,13 +573,13 @@ async fn relay_queries_run_against_the_migrated_schema() {
     assert_eq!(o.members[0].2.as_deref(), Some("2026-09-06 00:00:00+00"));
     assert_eq!(
         o.member_json[2],
-        json!({"pubkey": AGENT, "role": "bot", "label": "Fizz", "joinedAt": "2026-09-04 00:00:00+00"})
+        json!({"pubkey": AGENT, "role": "bot", "label": "AgentA", "joinedAt": "2026-09-04 00:00:00+00"})
     );
     assert_eq!(o.member_json[0]["label"], json!("Owner"));
     assert_eq!(o.member_json[3]["label"], json!(null));
 
     // -- profile labels ------------------------------------------------------------------------------------
-    assert_eq!(o.profile_labels.get(AGENT).map(String::as_str), Some("Fizz"), "latest live profile wins");
+    assert_eq!(o.profile_labels.get(AGENT).map(String::as_str), Some("AgentA"), "latest live profile wins");
     assert!(!o.profile_labels.contains_key(AGENT2), "malformed profile is ignored");
 
     // -- input validation happens before any SQL ---------------------------------------------------------

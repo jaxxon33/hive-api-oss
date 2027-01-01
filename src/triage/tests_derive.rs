@@ -73,7 +73,7 @@ fn labels(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn build(list: &[ThreadFacts], marks: &TriageMarks, at: i64, revision: i64) -> TriagePayload {
-    build_triage(list, &[], marks, &labels(&[(AGENT, "Fizz")]), at, revision)
+    build_triage(list, &[], marks, &labels(&[(AGENT, "AgentA")]), at, revision)
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn build_triage_rolls_up_channels_by_most_urgent_thread_and_drops_old_settled_th
     assert_eq!(payload.needs_you, 1);
     assert_eq!(payload.revision, 4);
     assert_eq!(payload.threads.iter().map(|th| th.root_id.clone()).collect::<Vec<_>>(), vec![id(1), id(20)]);
-    assert_eq!(payload.threads[0].last_label, "Fizz");
+    assert_eq!(payload.threads[0].last_label, "AgentA");
     let infra = payload.channels.iter().find(|c| c.channel_id == CH2).expect("infra");
     assert_eq!(infra.status, TriageStatus::InFlight);
     assert_eq!(infra.priority, ChannelPriority::High);
@@ -338,7 +338,7 @@ fn build_triage_counts_decisions_done_unclassified_waiting_and_due_seeds() {
     assert_eq!(payload.needs_you, 4);
     let waiting = payload.threads.iter().find(|th| th.root_id == id(4)).expect("waiting thread");
     assert!(waiting.waiting.as_ref().is_some_and(|w| w.overdue));
-    assert_eq!(waiting.assignee_labels, vec!["Fizz"]);
+    assert_eq!(waiting.assignee_labels, vec!["AgentA"]);
     let migrated = payload.threads.iter().find(|th| th.root_id == id(5)).expect("migrated thread");
     assert!(!migrated.pinned);
     assert_eq!(migrated.status, TriageStatus::NeedsYou);
@@ -359,7 +359,7 @@ fn a_suggestion_goes_stale_once_the_thread_moves_past_the_event_the_beekeeper_re
         up_to: id(3),
         up_to_at: t(10),
         truncated: false,
-        by: "fizz".into(),
+        by: "agent-a".into(),
         at: t(11),
     };
     let mut marks = TriageMarks::default();

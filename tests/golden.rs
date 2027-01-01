@@ -57,7 +57,7 @@ fn thread_json(root: u64, channel: &str, name: &str, patch: Value) -> Value {
         "lastId": id(root + 100), "lastAt": "2026-10-02T11:00:00+00:00", "lastPubkey": AGENT, "lastSnippet": "last",
         "ownerLastAt": "2026-10-02T10:30:00+00:00", "mentionLastId": id(root + 100), "mentionLastAt": "2026-10-02T11:00:00+00:00",
         "reportKind": "done", "openAsk": null, "assignees": [], "assigneeDoneAt": null, "count": 4,
-        "status": "needs_you", "warm": false, "lastLabel": "Fizz", "rootLabel": "Owner", "assigneeLabels": [],
+        "status": "needs_you", "warm": false, "lastLabel": "AgentA", "rootLabel": "Owner", "assigneeLabels": [],
         "priority": "normal", "settledAt": null, "snoozeUntil": null, "pinned": false, "followUp": null,
         "waiting": null, "proposal": null
     });
@@ -68,7 +68,7 @@ fn thread_json(root: u64, channel: &str, name: &str, patch: Value) -> Value {
 }
 
 fn labels() -> BTreeMap<String, String> {
-    BTreeMap::from([(AGENT.to_string(), "Fizz".to_string()), (OWNER.to_string(), "Owner".to_string())])
+    BTreeMap::from([(AGENT.to_string(), "AgentA".to_string()), (OWNER.to_string(), "Owner".to_string())])
 }
 
 fn rich_marks() -> TriageMarks {
@@ -85,7 +85,7 @@ fn rich_marks() -> TriageMarks {
             up_to: id(101),
             up_to_at: "2026-10-02T11:00:00+00:00".into(),
             truncated: false,
-            by: "fizz".into(),
+            by: "agent-a".into(),
             at: "2026-10-02T12:00:00.000Z".into(),
         },
     );
@@ -170,7 +170,7 @@ fn full_payload_golden_with_proposals_waiting_snooze_seeds_and_empty_projects() 
                 "proposal": {
                     "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "verdict": "settle", "reason": "Merged",
                     "evidence": ["PR #1 merged"], "openQuestion": null, "upTo": id(101),
-                    "upToAt": "2026-10-02T11:00:00+00:00", "truncated": false, "by": "fizz",
+                    "upToAt": "2026-10-02T11:00:00+00:00", "truncated": false, "by": "agent-a",
                     "at": "2026-10-02T12:00:00.000Z", "stale": false, "blocked": true
                 }
             })),
@@ -178,7 +178,7 @@ fn full_payload_golden_with_proposals_waiting_snooze_seeds_and_empty_projects() 
                 "status": "in_flight", "lastPubkey": OWNER, "lastAt": "2026-10-02T20:00:00+00:00",
                 "lastLabel": "Owner", "ownerLastAt": "2026-10-02T20:00:00+00:00",
                 "mentionLastId": null, "mentionLastAt": null, "reportKind": null,
-                "assignees": [AGENT], "assigneeLabels": ["Fizz"], "priority": "high",
+                "assignees": [AGENT], "assigneeLabels": ["AgentA"], "priority": "high",
                 "followUp": "2026-10-04T00:00:00.000Z",
                 "waiting": {"since": "2026-10-02T20:00:00+00:00", "due": "2026-10-04T00:00:00.000Z", "overdue": false, "source": "follow_up"}
             })),
@@ -242,7 +242,7 @@ fn compact_view_drops_settled_threads_and_clips_text_but_keeps_channels_and_coun
             up_to: id(101),
             up_to_at: "2026-10-02T11:00:00+00:00".into(),
             truncated: true,
-            by: "fizz".into(),
+            by: "agent-a".into(),
             at: "2026-10-02T12:00:00.000Z".into(),
         },
     );
@@ -361,12 +361,12 @@ fn agent_status_golden() {
     use hive_api::agents::*;
     let status = AgentStatus {
         archived: false,
-        name: "fizz".into(),
-        display_name: "Fizz".into(),
-        unit: "buzz-acp@fizz".into(),
+        name: "agent-a".into(),
+        display_name: "AgentA".into(),
+        unit: "buzz-acp@agent-a".into(),
         restartable: true,
         pubkey: "ab".repeat(32),
-        profile_name: Some("Fizz".into()),
+        profile_name: Some("AgentA".into()),
         backend: AgentBackend::CodexAcp,
         active_state: "active".into(),
         sub_state: "running".into(),
@@ -384,8 +384,8 @@ fn agent_status_golden() {
     assert_eq!(
         serde_json::to_value(status).expect("json"),
         json!({
-            "archived": false, "name": "fizz", "displayName": "Fizz", "unit": "buzz-acp@fizz", "restartable": true, "pubkey": "ab".repeat(32),
-            "profileName": "Fizz", "backend": "codex-acp", "activeState": "active", "subState": "running",
+            "archived": false, "name": "agent-a", "displayName": "AgentA", "unit": "buzz-acp@agent-a", "restartable": true, "pubkey": "ab".repeat(32),
+            "profileName": "AgentA", "backend": "codex-acp", "activeState": "active", "subState": "running",
             "mainPid": 4242, "isActive": true, "model": "gpt-x[effort=high]", "modelEditable": true,
             "provider": "local", "providerEditable": true, "hasApiKey": false, "baseUrl": "http://llm.example.test/v1",
             "respondTo": "allowlist", "respondToAllowlist": ["cd".repeat(32)]

@@ -716,7 +716,7 @@ mod tests {
             count: 2,
             status,
             warm: false,
-            last_label: "Sol".into(),
+            last_label: "AgentA".into(),
             root_label: "Owner".into(),
             assignee_labels: Vec::new(),
             priority: ChannelPriority::Normal,
@@ -765,7 +765,7 @@ mod tests {
     #[test]
     fn first_pass_records_without_alerting() {
         let mut file = PushFile::default();
-        let p = payload(vec![thread("r1", "e1", TriageStatus::NeedsYou, "sol")]);
+        let p = payload(vec![thread("r1", "e1", TriageStatus::NeedsYou, "agent-a")]);
         let planned = plan(&mut file, &p, &[OWNER.into()], NOW);
         assert!(planned.alerts.is_empty() && planned.badge_only.is_none());
         assert_eq!(file.badge, Some(1));
@@ -776,12 +776,12 @@ mod tests {
     fn new_reply_alerts_once() {
         let mut file = PushFile::default();
         let owners = [OWNER.to_string()];
-        plan(&mut file, &payload(vec![thread("r1", "e1", TriageStatus::NeedsYou, "sol")]), &owners, NOW);
-        let next = payload(vec![thread("r1", "e2", TriageStatus::NeedsYou, "sol")]);
+        plan(&mut file, &payload(vec![thread("r1", "e1", TriageStatus::NeedsYou, "agent-a")]), &owners, NOW);
+        let next = payload(vec![thread("r1", "e2", TriageStatus::NeedsYou, "agent-a")]);
         let planned = plan(&mut file, &next, &owners, NOW);
         assert_eq!(planned.alerts.len(), 1);
         assert_eq!(planned.alerts[0].title, "buzz-ui · Phone alerts");
-        assert_eq!(planned.alerts[0].body, "Sol: the reply");
+        assert_eq!(planned.alerts[0].body, "AgentA: the reply");
         let open = planned.alerts[0].open.as_ref().expect("opens the thread");
         assert_eq!((open.channel_id.as_str(), open.root_id.as_str(), open.last_id.as_str()), ("c1", "r1", "e2"));
         assert!(plan(&mut file, &next, &owners, NOW).alerts.is_empty());
@@ -792,8 +792,8 @@ mod tests {
         let mut file = PushFile { badge: Some(0), ..PushFile::default() };
         let p = payload(vec![
             thread("r1", "e1", TriageStatus::NeedsYou, OWNER),
-            thread("r2", "e2", TriageStatus::InFlight, "sol"),
-            thread("r3", "e3", TriageStatus::Settled, "sol"),
+            thread("r2", "e2", TriageStatus::InFlight, "agent-a"),
+            thread("r3", "e3", TriageStatus::Settled, "agent-a"),
         ]);
         let planned = plan(&mut file, &p, &[OWNER.into()], NOW);
         assert!(planned.alerts.is_empty());
@@ -805,13 +805,13 @@ mod tests {
         let mut file = PushFile::default();
         let owners = [OWNER.to_string()];
         let two = payload(vec![
-            thread("r1", "e1", TriageStatus::NeedsYou, "sol"),
-            thread("r2", "e2", TriageStatus::NeedsYou, "sol"),
+            thread("r1", "e1", TriageStatus::NeedsYou, "agent-a"),
+            thread("r2", "e2", TriageStatus::NeedsYou, "agent-a"),
         ]);
         plan(&mut file, &two, &owners, NOW);
         let one = payload(vec![
-            thread("r1", "e1", TriageStatus::NeedsYou, "sol"),
-            thread("r2", "e2", TriageStatus::Settled, "sol"),
+            thread("r1", "e1", TriageStatus::NeedsYou, "agent-a"),
+            thread("r2", "e2", TriageStatus::Settled, "agent-a"),
         ]);
         let planned = plan(&mut file, &one, &owners, NOW);
         assert!(planned.alerts.is_empty());
@@ -823,7 +823,7 @@ mod tests {
     fn many_new_threads_become_one_summary() {
         let mut file = PushFile { badge: Some(0), ..PushFile::default() };
         let p = payload(
-            (0..5).map(|i| thread(&format!("r{i}"), &format!("e{i}"), TriageStatus::NeedsYou, "sol")).collect(),
+            (0..5).map(|i| thread(&format!("r{i}"), &format!("e{i}"), TriageStatus::NeedsYou, "agent-a")).collect(),
         );
         let planned = plan(&mut file, &p, &[OWNER.into()], NOW);
         assert_eq!(planned.alerts.len(), 1);
@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn fcm_data_has_route_and_no_message_text() {
         let mut file = PushFile { badge: Some(0), ..PushFile::default() };
-        let planned = plan(&mut file, &payload(vec![thread("r1", "e1", TriageStatus::NeedsYou, "sol")]), &[], NOW);
+        let planned = plan(&mut file, &payload(vec![thread("r1", "e1", TriageStatus::NeedsYou, "agent-a")]), &[], NOW);
         let data = fcm_data(&planned.alerts[0], planned.badge);
         assert_eq!(data["kind"], "thread");
         assert_eq!(data["title"], "Hive");

@@ -24,7 +24,6 @@ use crate::units::UnitControl;
 const ARCHIVED_KEY: &str = "BUZZ_UI_ARCHIVED";
 /// Where OpenRouter-backed agents point when nothing else is set.
 pub const DEFAULT_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
-const PREFERRED_ORDER: [&str; 5] = ["codex", "cursor", "bumble", "fizz", "honey"];
 
 /// The agent's ACP backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -535,11 +534,11 @@ async fn to_status(config: &Config, units: &dyn UnitControl, info: Info, vars: O
     }
 }
 
-fn sort_names(mut names: Vec<String>) -> Vec<String> {
-    let rank = |name: &String| PREFERRED_ORDER.iter().position(|p| p == name);
+fn sort_names(mut names: Vec<String>, order: &[String]) -> Vec<String> {
+    let rank = |name: &String| order.iter().position(|p| p == name);
     names.sort_by(|a, b| match (rank(a), rank(b)) {
         (None, None) => a.cmp(b),
-        (ra, rb) => ra.unwrap_or(999).cmp(&rb.unwrap_or(999)),
+        (ra, rb) => ra.unwrap_or(usize::MAX).cmp(&rb.unwrap_or(usize::MAX)),
     });
     names
 }
@@ -550,7 +549,7 @@ pub async fn list_agent_statuses(
     config: &Config,
     units: &dyn UnitControl,
 ) -> Res<Vec<AgentStatus>> {
-    let names = sort_names(list_agent_names(config).await);
+    let names = sort_names(list_agent_names(config).await, &config.agent_order);
     let profiles = parse_profile_labels(&relay.profile_rows().await?);
     let statuses = names.iter().map(|name| async {
         match load_agent_info(config, name, &profiles).await {
@@ -690,10 +689,10 @@ mod tests {
 
     #[test]
     fn agent_names_match_the_env_file_rule() {
-        for good in ["sol", "claude-opus", "m5", "a"] {
+        for good in ["agent-a", "claude-opus", "host1", "a"] {
             assert!(valid_agent_name(good), "{good}");
         }
-        for bad in ["", "Sol", "5m", "-x", "a b", "a/b", "a.service", "buzz-acp@x", &"a".repeat(33)] {
+        for bad in ["", "AgentA", "5m", "-x", "a b", "a/b", "a.service", "buzz-acp@x", &"a".repeat(33)] {
             assert!(!valid_agent_name(bad), "{bad}");
         }
     }
@@ -723,9 +722,11 @@ mod tests {
     }
 
     #[test]
-    fn agents_sort_preferred_first_then_alphabetical() {
-        let names = ["zed", "fizz", "alpha", "codex", "honey"].map(String::from).to_vec();
-        assert_eq!(sort_names(names), vec!["codex", "fizz", "honey", "alpha", "zed"]);
+    fn agents_sort_configured_order_first_then_alphabetical() {
+        let names = ["zed", "worker-b", "alpha", "codex", "worker-c"].map(String::from).to_vec();
+        assert_eq!(sort_names(names.clone(), &[]), vec!["alpha", "codex", "worker-b", "worker-c", "zed"]);
+        let order = ["codex", "worker-b", "worker-c"].map(String::from).to_vec();
+        assert_eq!(sort_names(names, &order), vec!["codex", "worker-b", "worker-c", "alpha", "zed"]);
     }
 
     #[test]
